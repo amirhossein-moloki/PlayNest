@@ -2,7 +2,7 @@ import { SessionActorType } from '@prisma/client';
 import { AuditRepo } from './audit.repo';
 
 export interface RecordLogInput {
-  gamingCenterId?: string;
+  gamingCenterId?: string | null;
   userId?: string;
   platformAdminId?: string;
   customerId?: string;

@@ -2,7 +2,7 @@
 import { GamingCenterVerificationStatus, Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { buildPersianArabicSearchVariants } from '../../common/utils/searchText';
-import { markSessionsRevokedInCache } from '../../common/middleware/auth';
+import { invalidateActorCache, markSessionsRevokedInCache } from '../../common/middleware/auth';
 
 export const PlatformAdminRepo = {
   async listAllGamingCenters(params?: {
@@ -124,7 +124,7 @@ export const PlatformAdminRepo = {
   },
 
   async findGamingCenterById(id: string) {
-    return (prisma as any).gamingCenter.findUnique({
+    return prisma.gamingCenter.findUnique({
       where: { id },
       include: {
         addresses: true,
@@ -155,122 +155,318 @@ export const PlatformAdminRepo = {
   },
 
   async hardDeleteGamingCenter(id: string) {
-    const userDelegate = (prisma as any).user;
-    const centerUsers: Array<{ id: string }> =
-      typeof userDelegate?.findMany === 'function'
-        ? await userDelegate.findMany({
-            where: { gamingCenterId: id },
+    const { deletedCenter, revokedSessionIds, deletedUserIds } = await prisma.$transaction(
+      async (tx: Prisma.TransactionClient) => {
+        const centerUsers: Array<{ id: string }> =
+          typeof tx.user?.findMany === 'function'
+            ? await tx.user.findMany({
+                where: { gamingCenterId: id },
+                select: { id: true },
+              })
+            : [];
+        const userIds = centerUsers.map((u) => u.id);
+
+        let revokedIds: string[] = [];
+        if (
+          userIds.length > 0 &&
+          typeof tx.session?.findMany === 'function' &&
+          typeof tx.session?.updateMany === 'function'
+        ) {
+          const activeSessions = await tx.session.findMany({
+            where: {
+              actorId: { in: userIds },
+              actorType: 'USER',
+              revokedAt: null,
+            },
             select: { id: true },
-          })
-        : [];
-    const userIds = centerUsers.map((u) => u.id);
-
-    const sessionDelegate = (prisma as any).session;
-    if (userIds.length > 0 && typeof sessionDelegate?.findMany === 'function') {
-      const activeSessions: Array<{ id: string }> = await sessionDelegate.findMany({
-        where: {
-          actorId: { in: userIds },
-          actorType: 'USER',
-          revokedAt: null,
-        },
-        select: { id: true },
-      });
-      if (activeSessions.length > 0) {
-        await sessionDelegate.updateMany({
-          where: { id: { in: activeSessions.map((s) => s.id) } },
-          data: { revokedAt: new Date() },
-        });
-        await markSessionsRevokedInCache(activeSessions.map((s) => s.id));
-      }
-    }
-
-    return (prisma as any).$transaction(async (tx: any) => {
-      const delByCenter = async (model: string) => {
-        if (typeof tx[model]?.deleteMany === 'function') {
-          await tx[model].deleteMany({ where: { gamingCenterId: id } });
+          });
+          if (activeSessions.length > 0) {
+            revokedIds = activeSessions.map((s) => s.id);
+            await tx.session.updateMany({
+              where: { id: { in: revokedIds } },
+              data: { revokedAt: new Date() },
+            });
+          }
         }
-      };
 
-      // 1. Leaf operational & financial records
-      await delByCenter('gamingSession');
-      if (typeof tx.walletTransaction?.deleteMany === 'function') {
-        await tx.walletTransaction.deleteMany({ where: { reservation: { gamingCenterId: id } } });
-      }
-      if (typeof tx.reservationTimeProposal?.deleteMany === 'function') {
-        await tx.reservationTimeProposal.deleteMany({ where: { reservation: { gamingCenterId: id } } });
-      }
-      await delByCenter('reconciliationRecord');
-      await delByCenter('ledgerEntry');
-      await delByCenter('refund');
-      await delByCenter('payment');
-      await delByCenter('earning');
-      await delByCenter('gamingCenterWalletTransaction');
-      await delByCenter('gamingCenterWithdrawalRequest');
-      await delByCenter('rating');
-      if (typeof tx.groupBookingItem?.deleteMany === 'function') {
-        await tx.groupBookingItem.deleteMany({ where: { groupBooking: { gamingCenterId: id } } });
-      }
-      if (typeof tx.bookingHoldItem?.deleteMany === 'function') {
-        await tx.bookingHoldItem.deleteMany({ where: { bookingHold: { gamingCenterId: id } } });
-      }
-      await delByCenter('reservation');
-      await delByCenter('groupBooking');
-      await delByCenter('bookingHold');
-      await delByCenter('tournament');
-      if (typeof tx.stationMaintenance?.deleteMany === 'function') {
-        await tx.stationMaintenance.deleteMany({ where: { station: { gamingCenterId: id } } });
-      }
-      await delByCenter('staffShift');
-      await delByCenter('gameStation');
-
-      // 2. Discounts, tickets, and CRM profiles
-      await delByCenter('discount');
-      await delByCenter('discountCampaign');
-      await delByCenter('ticket');
-      await delByCenter('customerProfile');
-
-      // 3. CMS, site builder, settings, and policies
-      await delByCenter('comment');
-      await delByCenter('reaction');
-      await delByCenter('reactionAggregate');
-      await delByCenter('post');
-      await delByCenter('page');
-      await delByCenter('category');
-      await delByCenter('tag');
-      await delByCenter('series');
-      await delByCenter('menu');
-      await delByCenter('media');
-      await delByCenter('socialLink');
-      await delByCenter('address');
-      await delByCenter('siteSettings');
-      await delByCenter('settings');
-      await delByCenter('commissionPolicy');
-
-      // 4. Preserve audit logs by detaching FK references before deleting users and center
-      if (typeof tx.auditLog?.updateMany === 'function') {
-        await tx.auditLog.updateMany({
-          where: { gamingCenterId: id },
-          data: { gamingCenterId: null },
-        });
-        if (userIds.length > 0) {
-          await tx.auditLog.updateMany({
-            where: { userId: { in: userIds } },
-            data: { userId: null },
+        // Step A: Leaf operational & customer-wallet detach (preserve WalletTransaction ledger)
+        if (typeof tx.gamingSession?.deleteMany === 'function') {
+          await tx.gamingSession.deleteMany({
+            where: {
+              OR: [
+                { reservation: { gamingCenterId: id } },
+                { station: { gamingCenterId: id } },
+              ],
+            },
           });
         }
-      }
+        if (typeof tx.walletTransaction?.updateMany === 'function') {
+          await tx.walletTransaction.updateMany({
+            where: { reservation: { gamingCenterId: id } },
+            data: { reservationId: null },
+          });
+          await tx.walletTransaction.updateMany({
+            where: { payment: { gamingCenterId: id } },
+            data: { paymentId: null },
+          });
+        }
+        if (typeof tx.reservationTimeProposal?.deleteMany === 'function') {
+          await tx.reservationTimeProposal.deleteMany({
+            where: {
+              OR: [
+                { reservation: { gamingCenterId: id } },
+                ...(userIds.length > 0 ? [{ createdByUserId: { in: userIds } }] : []),
+              ],
+            },
+          });
+        }
 
-      if (typeof tx.gamingCenter?.update === 'function') {
-        await tx.gamingCenter.update({
-          where: { id },
-          data: { managerId: null },
-        });
-      }
-      await delByCenter('user');
+        // Step B: Financial records (children before parents)
+        if (typeof tx.reconciliationRecord?.deleteMany === 'function') {
+          await tx.reconciliationRecord.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.ledgerEntry?.deleteMany === 'function') {
+          await tx.ledgerEntry.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.refund?.deleteMany === 'function') {
+          await tx.refund.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.payment?.deleteMany === 'function') {
+          await tx.payment.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.gamingCenterWalletTransaction?.deleteMany === 'function') {
+          await tx.gamingCenterWalletTransaction.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.gamingCenterWithdrawalRequest?.deleteMany === 'function') {
+          await tx.gamingCenterWithdrawalRequest.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.earning?.deleteMany === 'function') {
+          await tx.earning.deleteMany({ where: { gamingCenterId: id } });
+        }
 
-      // 5. Hard delete the gaming center (remaining Cascade/SetNull relations follow schema)
-      return tx.gamingCenter.delete({ where: { id } });
-    });
+        // Step C: Bookings, ratings, tournaments, stations
+        if (typeof tx.rating?.deleteMany === 'function') {
+          await tx.rating.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.groupBookingItem?.deleteMany === 'function') {
+          await tx.groupBookingItem.deleteMany({
+            where: { groupBooking: { gamingCenterId: id } },
+          });
+        }
+        if (typeof tx.bookingHoldItem?.deleteMany === 'function') {
+          await tx.bookingHoldItem.deleteMany({
+            where: { bookingHold: { gamingCenterId: id } },
+          });
+        }
+        if (typeof tx.reservation?.deleteMany === 'function') {
+          await tx.reservation.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.groupBooking?.deleteMany === 'function') {
+          await tx.groupBooking.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.bookingHold?.deleteMany === 'function') {
+          await tx.bookingHold.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.tournament?.deleteMany === 'function') {
+          await tx.tournament.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.stationMaintenance?.deleteMany === 'function') {
+          await tx.stationMaintenance.deleteMany({
+            where: {
+              OR: [
+                { gamingCenterId: id },
+                { station: { gamingCenterId: id } },
+              ],
+            },
+          });
+        }
+        if (typeof tx.staffShift?.deleteMany === 'function') {
+          await tx.staffShift.deleteMany({
+            where: {
+              OR: [
+                { gamingCenterId: id },
+                ...(userIds.length > 0 ? [{ userId: { in: userIds } }] : []),
+              ],
+            },
+          });
+        }
+        if (typeof tx.gameStation?.deleteMany === 'function') {
+          await tx.gameStation.deleteMany({ where: { gamingCenterId: id } });
+        }
+
+        // Step D: Discounts, tickets, CRM
+        if (typeof tx.discount?.deleteMany === 'function') {
+          await tx.discount.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.discountCampaign?.deleteMany === 'function') {
+          await tx.discountCampaign.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.ticket?.deleteMany === 'function') {
+          await tx.ticket.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.customerProfile?.deleteMany === 'function') {
+          await tx.customerProfile.deleteMany({ where: { gamingCenterId: id } });
+        }
+
+        // Step E: CMS, site builder, settings, commission policy
+        if (typeof tx.comment?.deleteMany === 'function') {
+          await tx.comment.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.reaction?.deleteMany === 'function') {
+          await tx.reaction.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.reactionAggregate?.deleteMany === 'function') {
+          await tx.reactionAggregate.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.post?.deleteMany === 'function') {
+          await tx.post.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.page?.deleteMany === 'function') {
+          await tx.page.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.category?.deleteMany === 'function') {
+          await tx.category.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.tag?.deleteMany === 'function') {
+          await tx.tag.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.series?.deleteMany === 'function') {
+          await tx.series.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.menu?.deleteMany === 'function') {
+          await tx.menu.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.media?.deleteMany === 'function') {
+          await tx.media.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.socialLink?.deleteMany === 'function') {
+          await tx.socialLink.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.address?.deleteMany === 'function') {
+          await tx.address.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.siteSettings?.deleteMany === 'function') {
+          await tx.siteSettings.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.settings?.deleteMany === 'function') {
+          await tx.settings.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.commissionPolicy?.deleteMany === 'function') {
+          await tx.commissionPolicy.deleteMany({ where: { gamingCenterId: id } });
+        }
+
+        // Step F: Non-FK analytics & notification log tables
+        if (typeof tx.gamingCenterAnalytics?.deleteMany === 'function') {
+          await tx.gamingCenterAnalytics.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.staffAnalytics?.deleteMany === 'function') {
+          await tx.staffAnalytics.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.stationAnalytics?.deleteMany === 'function') {
+          await tx.stationAnalytics.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.notificationLog?.deleteMany === 'function') {
+          await tx.notificationLog.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.analyticsCustomer?.deleteMany === 'function') {
+          await tx.analyticsCustomer.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.analyticsStation?.deleteMany === 'function') {
+          await tx.analyticsStation.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.analyticsReservation?.deleteMany === 'function') {
+          await tx.analyticsReservation.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.analyticsGamingSession?.deleteMany === 'function') {
+          await tx.analyticsGamingSession.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.analyticsPayment?.deleteMany === 'function') {
+          await tx.analyticsPayment.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.analyticsLedgerEntry?.deleteMany === 'function') {
+          await tx.analyticsLedgerEntry.deleteMany({ where: { gamingCenterId: id } });
+        }
+        if (typeof tx.analyticsRefund?.deleteMany === 'function') {
+          await tx.analyticsRefund.deleteMany({ where: { gamingCenterId: id } });
+        }
+
+        // Step G: Detach optional AuditLog & cross-tenant/global User FKs before deleting User
+        if (typeof tx.auditLog?.updateMany === 'function') {
+          await tx.auditLog.updateMany({
+            where: { gamingCenterId: id },
+            data: { gamingCenterId: null },
+          });
+          if (userIds.length > 0) {
+            await tx.auditLog.updateMany({
+              where: { userId: { in: userIds } },
+              data: { userId: null },
+            });
+          }
+        }
+        if (userIds.length > 0) {
+          if (typeof tx.ticket?.updateMany === 'function') {
+            await tx.ticket.updateMany({
+              where: { userId: { in: userIds } },
+              data: { userId: null },
+            });
+            await tx.ticket.updateMany({
+              where: { assignedToUserId: { in: userIds } },
+              data: { assignedToUserId: null },
+            });
+          }
+          if (typeof tx.discountCampaign?.updateMany === 'function') {
+            await tx.discountCampaign.updateMany({
+              where: { createdByUserId: { in: userIds } },
+              data: { createdByUserId: null },
+            });
+          }
+          if (typeof tx.reservation?.updateMany === 'function') {
+            await tx.reservation.updateMany({
+              where: { staffId: { in: userIds } },
+              data: { staffId: null },
+            });
+            await tx.reservation.updateMany({
+              where: { canceledByUserId: { in: userIds } },
+              data: { canceledByUserId: null },
+            });
+          }
+          if (typeof tx.groupBooking?.updateMany === 'function') {
+            await tx.groupBooking.updateMany({
+              where: { canceledByUserId: { in: userIds } },
+              data: { canceledByUserId: null },
+            });
+          }
+        }
+
+        if (typeof tx.gamingCenter?.update === 'function') {
+          await tx.gamingCenter.update({
+            where: { id },
+            data: { managerId: null },
+          });
+        }
+        if (typeof tx.user?.deleteMany === 'function') {
+          await tx.user.deleteMany({ where: { gamingCenterId: id } });
+        }
+
+        // Step H: Hard delete the gaming center
+        const deleted = await tx.gamingCenter.delete({ where: { id } });
+        return {
+          deletedCenter: deleted,
+          revokedSessionIds: revokedIds,
+          deletedUserIds: userIds,
+        };
+      },
+      { maxWait: 10000, timeout: 30000 }
+    );
+
+    if (revokedSessionIds.length > 0) {
+      await markSessionsRevokedInCache(revokedSessionIds);
+    }
+    if (deletedUserIds.length > 0) {
+      await Promise.all(deletedUserIds.map((uid) => invalidateActorCache(uid, 'USER')));
+    }
+
+    return deletedCenter;
   },
 
   async listUsers(params: {

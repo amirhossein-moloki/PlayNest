@@ -221,6 +221,12 @@ export const PlatformAdminStation = {
       throw new AppError('GamingCenter not found', httpStatus.NOT_FOUND);
     }
 
+    const addresses = Array.isArray((center as any).addresses) ? (center as any).addresses : [];
+    const primaryAddr =
+      addresses.find((a: any) => a?.isPrimary && typeof a?.city === 'string' && a.city.trim()) ||
+      addresses.find((a: any) => typeof a?.city === 'string' && a.city.trim());
+    const primaryCity = primaryAddr ? String(primaryAddr.city).trim() : null;
+
     await PlatformAdminRepo.hardDeleteGamingCenter(gamingCenterId);
 
     void invalidateTenantCache(gamingCenterId, center.slug);
@@ -228,6 +234,7 @@ export const PlatformAdminStation = {
     void recordGamingCenterChangeEvent({
       gamingCenterId,
       gamingCenterSlug: center.slug,
+      city: primaryCity,
       eventType: 'GAMING_CENTER_STATUS_CHANGED',
       changedFields: ['isActive', 'deleted'],
     });
