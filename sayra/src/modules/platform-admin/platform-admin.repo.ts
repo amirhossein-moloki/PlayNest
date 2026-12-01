@@ -128,7 +128,7 @@ export const PlatformAdminRepo = {
       where: { id },
       include: {
         addresses: true,
-        socialLinks: true,
+        links: true,
         settings: true,
         _count: {
           select: {
