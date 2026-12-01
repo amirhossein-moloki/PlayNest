@@ -211,6 +211,51 @@ export const PlatformAdminStation = {
     return updated;
   },
 
+  async hardDeleteGamingCenter(
+    gamingCenterId: string,
+    adminActor: { id: string },
+    context?: { ip?: string; userAgent?: string }
+  ) {
+    const center = await PlatformAdminRepo.findGamingCenterById(gamingCenterId);
+    if (!center) {
+      throw new AppError('GamingCenter not found', httpStatus.NOT_FOUND);
+    }
+
+    await PlatformAdminRepo.hardDeleteGamingCenter(gamingCenterId);
+
+    void invalidateTenantCache(gamingCenterId, center.slug);
+    void invalidateAllPublicDiscoveryCaches();
+    void recordGamingCenterChangeEvent({
+      gamingCenterId,
+      gamingCenterSlug: center.slug,
+      eventType: 'GAMING_CENTER_STATUS_CHANGED',
+      changedFields: ['isActive', 'deleted'],
+    });
+
+    await auditService.recordLog({
+      gamingCenterId: null,
+      platformAdminId: adminActor.id || (adminActor as any).actorId,
+      action: 'PLATFORM_ADMIN_GAMING_CENTER_HARD_DELETE',
+      entity: 'GamingCenter',
+      entityId: gamingCenterId,
+      oldData: {
+        id: center.id,
+        name: center.name,
+        slug: center.slug,
+        isActive: (center as any).isActive,
+      },
+      newData: { deleted: true },
+      ipAddress: context?.ip,
+      userAgent: context?.userAgent,
+    });
+
+    return {
+      message: 'Gaming center permanently deleted.',
+      deleted: true,
+      id: gamingCenterId,
+    };
+  },
+
   async createUser(
     data: import('./platform-admin.validators').CreatePlatformUserInput,
     adminActor: { id: string },

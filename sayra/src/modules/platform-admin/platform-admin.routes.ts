@@ -100,6 +100,7 @@ router.get('/gaming-centers', asyncHandler(PlatformAdminController.getAllGamingC
 router.post('/gaming-centers', asyncHandler(PlatformAdminController.createGamingCenter));
 router.get('/gaming-centers/:id', asyncHandler(PlatformAdminController.getGamingCenterById));
 router.patch('/gaming-centers/:id', asyncHandler(PlatformAdminController.updateGamingCenter));
+router.delete('/gaming-centers/:id', asyncHandler(PlatformAdminController.hardDeleteGamingCenter));
 router.patch('/gaming-centers/:id/status', asyncHandler(PlatformAdminController.updateGamingCenterStatus));
 
 // Advertisements Management across all centers

@@ -483,6 +483,20 @@ export const PlatformAdminController = {
     }
   },
 
+  async hardDeleteGamingCenter(req: AppRequest, res: Response, next: NextFunction) {
+    try {
+      const { id } = req.params;
+      const result = await PlatformAdminStation.hardDeleteGamingCenter(
+        id,
+        req.actor,
+        { ip: req.ip, userAgent: req.headers['user-agent'] as string }
+      );
+      res.ok(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async listUsers(req: AppRequest, res: Response, next: NextFunction) {
     try {
       const query = listPlatformUsersQuerySchema.parse(req.query);

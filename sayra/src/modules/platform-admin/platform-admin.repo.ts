@@ -154,6 +154,125 @@ export const PlatformAdminRepo = {
     });
   },
 
+  async hardDeleteGamingCenter(id: string) {
+    const userDelegate = (prisma as any).user;
+    const centerUsers: Array<{ id: string }> =
+      typeof userDelegate?.findMany === 'function'
+        ? await userDelegate.findMany({
+            where: { gamingCenterId: id },
+            select: { id: true },
+          })
+        : [];
+    const userIds = centerUsers.map((u) => u.id);
+
+    const sessionDelegate = (prisma as any).session;
+    if (userIds.length > 0 && typeof sessionDelegate?.findMany === 'function') {
+      const activeSessions: Array<{ id: string }> = await sessionDelegate.findMany({
+        where: {
+          actorId: { in: userIds },
+          actorType: 'USER',
+          revokedAt: null,
+        },
+        select: { id: true },
+      });
+      if (activeSessions.length > 0) {
+        await sessionDelegate.updateMany({
+          where: { id: { in: activeSessions.map((s) => s.id) } },
+          data: { revokedAt: new Date() },
+        });
+        await markSessionsRevokedInCache(activeSessions.map((s) => s.id));
+      }
+    }
+
+    return (prisma as any).$transaction(async (tx: any) => {
+      const delByCenter = async (model: string) => {
+        if (typeof tx[model]?.deleteMany === 'function') {
+          await tx[model].deleteMany({ where: { gamingCenterId: id } });
+        }
+      };
+
+      // 1. Leaf operational & financial records
+      await delByCenter('gamingSession');
+      if (typeof tx.walletTransaction?.deleteMany === 'function') {
+        await tx.walletTransaction.deleteMany({ where: { reservation: { gamingCenterId: id } } });
+      }
+      if (typeof tx.reservationTimeProposal?.deleteMany === 'function') {
+        await tx.reservationTimeProposal.deleteMany({ where: { reservation: { gamingCenterId: id } } });
+      }
+      await delByCenter('reconciliationRecord');
+      await delByCenter('ledgerEntry');
+      await delByCenter('refund');
+      await delByCenter('payment');
+      await delByCenter('earning');
+      await delByCenter('gamingCenterWalletTransaction');
+      await delByCenter('gamingCenterWithdrawalRequest');
+      await delByCenter('rating');
+      if (typeof tx.groupBookingItem?.deleteMany === 'function') {
+        await tx.groupBookingItem.deleteMany({ where: { groupBooking: { gamingCenterId: id } } });
+      }
+      if (typeof tx.bookingHoldItem?.deleteMany === 'function') {
+        await tx.bookingHoldItem.deleteMany({ where: { bookingHold: { gamingCenterId: id } } });
+      }
+      await delByCenter('reservation');
+      await delByCenter('groupBooking');
+      await delByCenter('bookingHold');
+      await delByCenter('tournament');
+      if (typeof tx.stationMaintenance?.deleteMany === 'function') {
+        await tx.stationMaintenance.deleteMany({ where: { station: { gamingCenterId: id } } });
+      }
+      await delByCenter('staffShift');
+      await delByCenter('gameStation');
+
+      // 2. Discounts, tickets, and CRM profiles
+      await delByCenter('discount');
+      await delByCenter('discountCampaign');
+      await delByCenter('ticket');
+      await delByCenter('customerProfile');
+
+      // 3. CMS, site builder, settings, and policies
+      await delByCenter('comment');
+      await delByCenter('reaction');
+      await delByCenter('reactionAggregate');
+      await delByCenter('post');
+      await delByCenter('page');
+      await delByCenter('category');
+      await delByCenter('tag');
+      await delByCenter('series');
+      await delByCenter('menu');
+      await delByCenter('media');
+      await delByCenter('socialLink');
+      await delByCenter('address');
+      await delByCenter('siteSettings');
+      await delByCenter('settings');
+      await delByCenter('commissionPolicy');
+
+      // 4. Preserve audit logs by detaching FK references before deleting users and center
+      if (typeof tx.auditLog?.updateMany === 'function') {
+        await tx.auditLog.updateMany({
+          where: { gamingCenterId: id },
+          data: { gamingCenterId: null },
+        });
+        if (userIds.length > 0) {
+          await tx.auditLog.updateMany({
+            where: { userId: { in: userIds } },
+            data: { userId: null },
+          });
+        }
+      }
+
+      if (typeof tx.gamingCenter?.update === 'function') {
+        await tx.gamingCenter.update({
+          where: { id },
+          data: { managerId: null },
+        });
+      }
+      await delByCenter('user');
+
+      // 5. Hard delete the gaming center (remaining Cascade/SetNull relations follow schema)
+      return tx.gamingCenter.delete({ where: { id } });
+    });
+  },
+
   async listUsers(params: {
     skip: number;
     take: number;

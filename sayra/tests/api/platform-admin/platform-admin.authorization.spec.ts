@@ -27,6 +27,7 @@ jest.mock('../../../src/config/prisma', () => ({
       findMany: jest.fn(),
       count: jest.fn(),
       update: jest.fn(),
+      delete: jest.fn(),
     },
     session: {
       updateMany: jest.fn(),
@@ -316,5 +317,98 @@ describe('PLATFORM_ADMIN Authorization & Tenant Isolation', () => {
 
     expect(patchRes.status).toBe(200);
     expect(patchRes.body.data.name).toBe('PlayStation Arena VIP');
+  });
+
+  it('PLATFORM_ADMIN can hard-delete a gaming center via DELETE /api/v1/platform-admin/gaming-centers/:id', async () => {
+    ((prisma as any).platformAdmin.findUnique as jest.Mock).mockResolvedValue({
+      id: 'pa_1',
+      fullName: 'Super User',
+      isActive: true,
+      isSuperuser: true,
+      totpEnabled: true,
+      totpSetupCompleted: true,
+    });
+
+    ((prisma as any).gamingCenter.findUnique as jest.Mock).mockResolvedValue({
+      id: 'gc_del_1',
+      name: 'Temp Center',
+      slug: 'temp-center',
+      isActive: false,
+    });
+
+    ((prisma as any).user.findMany as jest.Mock).mockResolvedValue([]);
+    ((prisma as any).gamingCenter.update as jest.Mock).mockResolvedValue({ id: 'gc_del_1' });
+    ((prisma as any).gamingCenter.delete as jest.Mock).mockResolvedValue({ id: 'gc_del_1' });
+    ((prisma as any).$transaction as jest.Mock).mockImplementation(async (fn: any) => fn(prisma));
+
+    const res = await request(app)
+      .delete('/api/v1/platform-admin/gaming-centers/gc_del_1')
+      .set('Authorization', `Bearer ${platformAdminToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data).toMatchObject({
+      deleted: true,
+      id: 'gc_del_1',
+    });
+    expect((prisma as any).gamingCenter.delete).toHaveBeenCalledWith({
+      where: { id: 'gc_del_1' },
+    });
+    expect((prisma as any).auditLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          gamingCenterId: null,
+          platformAdminId: 'pa_1',
+          action: 'PLATFORM_ADMIN_GAMING_CENTER_HARD_DELETE',
+          entity: 'GamingCenter',
+          entityId: 'gc_del_1',
+        }),
+      })
+    );
+  });
+
+  it('PLATFORM_ADMIN receives 404 when hard-deleting a non-existent gaming center', async () => {
+    ((prisma as any).platformAdmin.findUnique as jest.Mock).mockResolvedValue({
+      id: 'pa_1',
+      fullName: 'Super User',
+      isActive: true,
+      isSuperuser: true,
+      totpEnabled: true,
+      totpSetupCompleted: true,
+    });
+    ((prisma as any).gamingCenter.findUnique as jest.Mock).mockResolvedValue(null);
+
+    const res = await request(app)
+      .delete('/api/v1/platform-admin/gaming-centers/non_existent')
+      .set('Authorization', `Bearer ${platformAdminToken}`);
+
+    expect(res.status).toBe(404);
+  });
+
+  it('Non-platform-admin (MANAGER/STAFF) and unauthenticated users CANNOT hard-delete a gaming center', async () => {
+    const unauthRes = await request(app).delete('/api/v1/platform-admin/gaming-centers/gc_del_1');
+    expect(unauthRes.status).toBe(401);
+
+    ((prisma as any).user.findUnique as jest.Mock).mockResolvedValue({
+      id: 'usr_mgr_1',
+      role: 'MANAGER',
+      gamingCenterId: 'gc_del_1',
+      isActive: true,
+    });
+    const managerRes = await request(app)
+      .delete('/api/v1/platform-admin/gaming-centers/gc_del_1')
+      .set('Authorization', `Bearer ${tenantManagerToken}`);
+    expect(managerRes.status).toBe(403);
+
+    ((prisma as any).user.findUnique as jest.Mock).mockResolvedValue({
+      id: 'usr_staff_1',
+      role: 'STAFF',
+      gamingCenterId: 'gc_del_1',
+      isActive: true,
+    });
+    const staffRes = await request(app)
+      .delete('/api/v1/platform-admin/gaming-centers/gc_del_1')
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(staffRes.status).toBe(403);
   });
 });
