@@ -9,6 +9,7 @@ import { NotificationStation } from '../notifications/notifications.station';
 import { env } from '../../config/env';
 import AppError from '../../common/errors/AppError';
 import { normalizePhone } from '../../common/utils/phone';
+import { generateUniqueGamingCenterSlug } from '../../common/utils/gamingCenterSlug';
 import { CommissionsRepo } from '../commissions/commissions.repo';
 
 const ONBOARDING_TOKEN_TTL_MS = 2 * 60 * 60 * 1000;
@@ -329,41 +330,35 @@ export const OnboardingStation = {
       throw new AppError('Missing required onboarding details before completion', httpStatus.BAD_REQUEST);
     }
 
-    // Generate clean Unicode-aware slug from name (preserving Persian / Arabic letters)
-    const cleanName = draft.gameCenterName
-      .trim()
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, '-')
-      .replace(/^-+|-+$/g, '');
-    const baseSlug = cleanName || `center-${Date.now()}`;
-    const slug = `${baseSlug}-${Math.random().toString(36).substring(2, 6)}`;
+    const runCompleteTransaction = async () =>
+      OnboardingRepo.transaction(async (tx) => {
+        // 1. Refuse onboarding if phone already belongs to any existing User (prevents account hijacking/reactivation)
+        const existingUser = await tx.user.findFirst({
+          where: { phone: draft.managerPhone },
+          select: { id: true },
+        });
 
-    const result = await OnboardingRepo.transaction(async (tx) => {
-      // 1. Refuse onboarding if phone already belongs to any existing User (prevents account hijacking/reactivation)
-      const existingUser = await tx.user.findFirst({
-        where: { phone: draft.managerPhone },
-        select: { id: true },
-      });
+        if (existingUser) {
+          throw new AppError(
+            'A user account with this phone number already exists.',
+            httpStatus.CONFLICT
+          );
+        }
 
-      if (existingUser) {
-        throw new AppError(
-          'A user account with this phone number already exists.',
-          httpStatus.CONFLICT
-        );
-      }
+        const slug = await generateUniqueGamingCenterSlug(draft.gameCenterName, tx);
 
-      // 2. Create GamingCenter
-      const createdCenter = await tx.gamingCenter.create({
-        data: {
-          name: draft.gameCenterName,
-          slug,
-          isActive: true,
-          openingTime: draft.openingTime || '09:00',
-          closingTime: draft.closingTime || '23:00',
-          closedDays: draft.closedDays || [],
-          timezone: draft.timezone || 'Asia/Tehran',
-        },
-      });
+        // 2. Create GamingCenter
+        const createdCenter = await tx.gamingCenter.create({
+          data: {
+            name: draft.gameCenterName,
+            slug,
+            isActive: true,
+            openingTime: draft.openingTime || '09:00',
+            closingTime: draft.closingTime || '23:00',
+            closedDays: draft.closedDays || [],
+            timezone: draft.timezone || 'Asia/Tehran',
+          },
+        });
 
       // 3. Create primary Address
       await tx.address.create({
@@ -463,6 +458,26 @@ export const OnboardingStation = {
         tokens: { accessToken, refreshToken },
       };
     });
+
+    let result: Awaited<ReturnType<typeof runCompleteTransaction>> | undefined;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        result = await runCompleteTransaction();
+        break;
+      } catch (err: any) {
+        const target = err?.meta?.target;
+        const isSlugConflict =
+          err?.code === 'P2002' &&
+          ((Array.isArray(target) && target.includes('slug')) ||
+            (typeof target === 'string' && target.includes('slug')));
+        if (!isSlugConflict || attempt === 3) {
+          throw err;
+        }
+      }
+    }
+    if (!result) {
+      throw new AppError('Failed to complete onboarding transaction', httpStatus.INTERNAL_SERVER_ERROR);
+    }
 
     // Notify managers of new GameCenter registration (In-App only)
     NotificationStation.notifyManagers({

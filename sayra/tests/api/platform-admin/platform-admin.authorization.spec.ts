@@ -29,6 +29,11 @@ jest.mock('../../../src/config/prisma', () => ({
       update: jest.fn(),
       delete: jest.fn(),
     },
+    gamingCenterSlugHistory: {
+      findUnique: jest.fn(),
+      upsert: jest.fn(),
+      deleteMany: jest.fn(),
+    },
     session: {
       updateMany: jest.fn(),
     },
@@ -410,5 +415,51 @@ describe('PLATFORM_ADMIN Authorization & Tenant Isolation', () => {
       .delete('/api/v1/platform-admin/gaming-centers/gc_del_1')
       .set('Authorization', `Bearer ${staffToken}`);
     expect(staffRes.status).toBe(403);
+  });
+
+  it('PLATFORM_ADMIN can edit a gaming center slug to a clean Persian slug and record history', async () => {
+    ((prisma as any).platformAdmin.findUnique as jest.Mock).mockResolvedValue({
+      id: 'pa_1',
+      fullName: 'Super User',
+      isActive: true,
+      isSuperuser: true,
+      totpEnabled: true,
+      totpSetupCompleted: true,
+    });
+
+    ((prisma as any).gamingCenter.findUnique as jest.Mock)
+      .mockResolvedValueOnce({
+        id: 'gc_slug_edit_1',
+        name: 'گیمنت اینفرنو',
+        slug: 'گیمنت-اینفرنو-atg2',
+        isActive: true,
+        addresses: [],
+        links: [],
+        settings: null,
+        _count: { users: 1, stations: 5, reservations: 0 },
+      })
+      .mockResolvedValueOnce(null);
+
+    ((prisma as any).gamingCenter.update as jest.Mock).mockResolvedValue({
+      id: 'gc_slug_edit_1',
+      name: 'گیمنت اینفرنو',
+      slug: 'گیمنت-اینفرنو',
+      isActive: true,
+    });
+    ((prisma as any).gamingCenterSlugHistory.deleteMany as jest.Mock).mockResolvedValue({ count: 0 });
+    ((prisma as any).gamingCenterSlugHistory.upsert as jest.Mock).mockResolvedValue({ id: 'hist_pa_1' });
+
+    const res = await request(app)
+      .patch('/api/v1/platform-admin/gaming-centers/gc_slug_edit_1')
+      .set('Authorization', `Bearer ${platformAdminToken}`)
+      .send({ slug: 'گیمنت-اینفرنو' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.slug).toBe('گیمنت-اینفرنو');
+    expect((prisma as any).gamingCenterSlugHistory.upsert).toHaveBeenCalledWith({
+      where: { slug: 'گیمنت-اینفرنو-atg2' },
+      update: { gamingCenterId: 'gc_slug_edit_1' },
+      create: { gamingCenterId: 'gc_slug_edit_1', slug: 'گیمنت-اینفرنو-atg2' },
+    });
   });
 });

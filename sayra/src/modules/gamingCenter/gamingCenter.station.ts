@@ -11,6 +11,7 @@ import { NotificationStation } from '../notifications/notifications.station';
 import { invalidateTenantCache } from '../../common/utils/tenantCache';
 import { CommissionsRepo } from '../commissions/commissions.repo';
 import { recordGamingCenterChangeEvent } from '../integrations/outbox.service';
+import { recordGamingCenterSlugChange } from '../../common/utils/gamingCenterSlug';
 
 export interface OwnerInfo {
   id: string;
@@ -227,27 +228,19 @@ export const gamingCenterStation = {
     }
 
     const currentSlug = typeof gamingCenter.slug === 'string' ? gamingCenter.slug : String(gamingCenter.slug || '');
-    if (data.slug && currentSlug && data.slug !== currentSlug) {
+    const isSlugChanging = Boolean(data.slug && currentSlug && data.slug !== currentSlug);
+    if (isSlugChanging && data.slug) {
       const existingGamingCenter = await gamingCenterRepository.findBySlug(data.slug);
-      if (existingGamingCenter) {
+      if (existingGamingCenter && existingGamingCenter.id !== id) {
         throw new AppError('A gamingCenter with this slug already exists', httpStatus.CONFLICT);
-      }
-      // Record old slug into history for 308 redirect continuity
-      if (typeof prisma.gamingCenterSlugHistory?.upsert === 'function') {
-        await Promise.resolve(
-          prisma.gamingCenterSlugHistory.upsert({
-            where: { slug: currentSlug },
-            update: {},
-            create: {
-              gamingCenterId: id,
-              slug: currentSlug,
-            },
-          })
-        ).catch(() => null);
       }
     }
 
     const updatedGamingCenter = await gamingCenterRepository.update(id, data);
+
+    if (isSlugChanging && data.slug) {
+      await recordGamingCenterSlugChange(prisma, id, currentSlug, data.slug);
+    }
 
     void invalidateTenantCache(
       id,

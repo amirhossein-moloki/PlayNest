@@ -779,7 +779,7 @@ export const gamingCenterRepository = {
   async findBySlug(slug: string, tx?: Prisma.TransactionClient) {
     const client = tx || prisma;
     return client.gamingCenter.findFirst({
-      where: { slug, isActive: true },
+      where: { slug },
     });
   },
 

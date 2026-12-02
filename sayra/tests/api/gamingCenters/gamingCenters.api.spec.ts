@@ -15,6 +15,11 @@ jest.mock('../../../src/config/prisma', () => ({
       create: jest.fn(),
       update: jest.fn(),
     },
+    gamingCenterSlugHistory: {
+      findUnique: jest.fn(),
+      upsert: jest.fn(),
+      deleteMany: jest.fn(),
+    },
     user: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
@@ -544,6 +549,120 @@ describe('POST /api/v1/gamingCenters (Creation & Ownership Architecture)', () =>
       });
 
     expect(res.status).toBe(403);
+    expect(res.body.success).toBe(false);
+  });
+
+  it('should allow editing a gaming center slug to a clean Persian slug via PATCH /api/v1/gamingCenters/:id and record history', async () => {
+    const managerToken = generateAccessToken({
+      sessionId: 'sess_mgr_edit_slug',
+      actorId: 'usr_mgr_edit',
+      actorType: 'USER',
+    });
+
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+      id: 'usr_mgr_edit',
+      role: 'MANAGER',
+      gamingCenterId: 'center_edit_1',
+      isActive: true,
+    });
+
+    (prisma.gamingCenter.findFirst as jest.Mock)
+      .mockResolvedValueOnce({
+        id: 'center_edit_1',
+        name: 'گیمنت اینفرنو',
+        slug: 'گیمنت-اینفرنو-atg2',
+        isActive: true,
+        addresses: [],
+        stations: [],
+        ratings: [],
+        media: [],
+        discounts: [],
+      })
+      .mockResolvedValueOnce(null);
+    (prisma.gamingCenter.update as jest.Mock).mockResolvedValue({
+      id: 'center_edit_1',
+      name: 'گیمنت اینفرنو',
+      slug: 'گیمنت-اینفرنو',
+      isActive: true,
+    });
+    ((prisma as any).gamingCenterSlugHistory.deleteMany as jest.Mock).mockResolvedValue({ count: 0 });
+    ((prisma as any).gamingCenterSlugHistory.upsert as jest.Mock).mockResolvedValue({ id: 'hist_1' });
+
+    const res = await request(app)
+      .patch('/api/v1/gamingCenters/center_edit_1')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ slug: 'گیمنت-اینفرنو' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.slug).toBe('گیمنت-اینفرنو');
+    expect((prisma as any).gamingCenterSlugHistory.upsert).toHaveBeenCalledWith({
+      where: { slug: 'گیمنت-اینفرنو-atg2' },
+      update: { gamingCenterId: 'center_edit_1' },
+      create: { gamingCenterId: 'center_edit_1', slug: 'گیمنت-اینفرنو-atg2' },
+    });
+  });
+
+  it('should return 409 when editing slug via PATCH /api/v1/gamingCenters/:id to an already-taken Persian slug', async () => {
+    const managerToken = generateAccessToken({
+      sessionId: 'sess_mgr_conflict_slug',
+      actorId: 'usr_mgr_conflict',
+      actorType: 'USER',
+    });
+
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+      id: 'usr_mgr_conflict',
+      role: 'MANAGER',
+      gamingCenterId: 'center_edit_1',
+      isActive: true,
+    });
+
+    (prisma.gamingCenter.findFirst as jest.Mock)
+      .mockResolvedValueOnce({
+        id: 'center_edit_1',
+        name: 'گیمنت اینفرنو',
+        slug: 'گیمنت-اینفرنو-atg2',
+        isActive: true,
+        addresses: [],
+        stations: [],
+        ratings: [],
+        media: [],
+        discounts: [],
+      })
+      .mockResolvedValueOnce({
+        id: 'center_other_2',
+        slug: 'گیمنت-اینفرنو',
+      });
+
+    const res = await request(app)
+      .patch('/api/v1/gamingCenters/center_edit_1')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ slug: 'گیمنت-اینفرنو' });
+
+    expect(res.status).toBe(409);
+    expect(res.body.success).toBe(false);
+  });
+
+  it('should return 400 when editing slug via PATCH /api/v1/gamingCenters/:id to an invalid slug', async () => {
+    const managerToken = generateAccessToken({
+      sessionId: 'sess_mgr_bad_slug',
+      actorId: 'usr_mgr_bad',
+      actorType: 'USER',
+    });
+
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+      id: 'usr_mgr_bad',
+      role: 'MANAGER',
+      gamingCenterId: 'center_edit_1',
+      isActive: true,
+    });
+
+    const res = await request(app)
+      .patch('/api/v1/gamingCenters/center_edit_1')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ slug: 'bad slug!' });
+
+    expect(res.status).toBe(400);
     expect(res.body.success).toBe(false);
   });
 });

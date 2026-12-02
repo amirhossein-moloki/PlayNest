@@ -13380,12 +13380,18 @@ paths:
               properties:
                 name:
                   type: string
+                  minLength: 2
                 slug:
                   type: string
+                  minLength: 2
+                  maxLength: 120
+                  pattern: '^[a-z0-9\u0621-\u0628\u062A-\u063A\u0641-\u0642\u0644-\u0648\u067E\u0686\u0698\u06A9\u06AF\u06CC]+(?:-[a-z0-9\u0621-\u0628\u062A-\u063A\u0641-\u0642\u0644-\u0648\u067E\u0686\u0698\u06A9\u06AF\u06CC]+)*$'
+                  example: 'گیمنت-اینفرنو'
                 ownerId:
                   type: string
                 games:
                   type: array
+                  maxItems: 100
                   items:
                     type: string
       responses:
@@ -13395,10 +13401,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
       operationId: post_gamingCenters
       description: Create a new gamingCenter (requires MFA-verified PLATFORM_ADMIN)
   /gamingCenters/map:
@@ -15438,8 +15448,10 @@ paths:
                   minLength: 2
                 slug:
                   type: string
-                  minLength: 3
-                  pattern: '^[a-z0-9-]+$'
+                  minLength: 2
+                  maxLength: 120
+                  pattern: '^[a-z0-9\u0621-\u0628\u062A-\u063A\u0641-\u0642\u0644-\u0648\u067E\u0686\u0698\u06A9\u06AF\u06CC]+(?:-[a-z0-9\u0621-\u0628\u062A-\u063A\u0641-\u0642\u0644-\u0648\u067E\u0686\u0698\u06A9\u06AF\u06CC]+)*$'
+                  example: 'گیمنت-اینفرنو'
                 ownerId:
                   type: string
                 games:
@@ -15465,6 +15477,8 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
   /platform-admin/gaming-centers/{id}:
     get:
       summary: Get gaming center details by ID for Platform Admin
@@ -15522,8 +15536,11 @@ paths:
                   minLength: 2
                 slug:
                   type: string
-                  minLength: 3
-                  pattern: '^[a-z0-9-]+$'
+                  minLength: 2
+                  maxLength: 120
+                  pattern: '^[a-z0-9\u0621-\u0628\u062A-\u063A\u0641-\u0642\u0644-\u0648\u067E\u0686\u0698\u06A9\u06AF\u06CC]+(?:-[a-z0-9\u0621-\u0628\u062A-\u063A\u0641-\u0642\u0644-\u0648\u067E\u0686\u0698\u06A9\u06AF\u06CC]+)*$'
+                  description: Unique clean Persian or lowercase English slug. Previous slug is recorded in history for redirect continuity.
+                  example: 'گیمنت-اینفرنو'
                 isActive:
                   type: boolean
                 subscriptionStatus:
@@ -15562,6 +15579,8 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
     delete:
       summary: Permanently delete a gaming center as Platform Admin
       description: Hard-delete a gaming center and all its dependent records. Only Platform Admin can perform this operation.
@@ -16419,10 +16438,21 @@ paths:
               properties:
                 name:
                   type: string
-                address:
+                  minLength: 2
+                slug:
                   type: string
-                phone:
-                  type: string
+                  minLength: 2
+                  maxLength: 120
+                  pattern: '^[a-z0-9\u0621-\u0628\u062A-\u063A\u0641-\u0642\u0644-\u0648\u067E\u0686\u0698\u06A9\u06AF\u06CC]+(?:-[a-z0-9\u0621-\u0628\u062A-\u063A\u0641-\u0642\u0644-\u0648\u067E\u0686\u0698\u06A9\u06AF\u06CC]+)*$'
+                  description: Unique clean Persian or lowercase English slug. Previous slug is recorded in history for redirect continuity.
+                  example: 'گیمنت-اینفرنو'
+                isActive:
+                  type: boolean
+                games:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: string
       responses:
         '200':
           description: Updated gaming center
@@ -16430,8 +16460,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GamingCenter'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
     delete:
       summary: Delete a gaming center
       description: Delete a gaming center

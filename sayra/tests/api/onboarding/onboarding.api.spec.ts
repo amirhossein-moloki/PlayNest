@@ -416,6 +416,70 @@ describe('GameCenter Onboarding Flow API', () => {
       expect(res.body.data.status).toBe('active');
       expect(res.body.data.redirect).toBe('/manager/dashboard');
       expect(res.body.data.tokens).toBeDefined();
+      expect((prisma as any).gamingCenter.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            slug: 'پلی-زون-تجریش',
+          }),
+        })
+      );
+    });
+
+    it('should append -2 when the clean Persian slug already exists during onboarding', async () => {
+      const onboardingToken = signOnboardingToken(mockDraft.id, mockDraft.managerPhone);
+      const fullDraft = {
+        ...mockDraft,
+        provinceId: 'province_tehran',
+        cityId: 'city_tehran',
+        address: 'تجریش، پلاک ۱۰',
+        openingTime: '10:00',
+        closingTime: '02:00',
+        step: 'PREVIEW',
+      };
+
+      (prisma as any).gameCenterOnboarding.findUnique.mockResolvedValue(fullDraft);
+      (prisma as any).gamingCenter.findUnique = jest.fn(({ where }: any) =>
+        Promise.resolve(where.slug === 'پلی-زون-تجریش' ? { id: 'gc_existing' } : null)
+      );
+      (prisma as any).gamingCenter.create = jest.fn().mockResolvedValue({
+        id: 'gc_new_101',
+        name: fullDraft.gameCenterName,
+        slug: 'پلی-زون-تجریش-2',
+        isActive: true,
+      });
+      (prisma as any).gamingCenter.update = jest.fn().mockResolvedValue({
+        id: 'gc_new_101',
+        managerId: 'user_manager_2',
+      });
+      (prisma as any).address = { create: jest.fn().mockResolvedValue({ id: 'addr_2' }) };
+      (prisma as any).settings = { create: jest.fn().mockResolvedValue({ id: 'sett_2' }) };
+      (prisma as any).user.findFirst.mockResolvedValue(null);
+      (prisma as any).user.create.mockResolvedValue({
+        id: 'user_manager_2',
+        fullName: fullDraft.managerFullName,
+        phone: fullDraft.managerPhone,
+        role: 'MANAGER',
+      });
+      (prisma as any).session.create.mockResolvedValue({ id: 'sess_124' });
+      (prisma as any).gameCenterOnboarding.update.mockResolvedValue({
+        ...fullDraft,
+        step: 'COMPLETED',
+        gamingCenterId: 'gc_new_101',
+      });
+
+      const res = await request(app)
+        .post(`/api/v1/onboarding/${mockDraft.id}/complete`)
+        .set('x-onboarding-token', onboardingToken)
+        .send({ confirmation: true });
+
+      expect(res.status).toBe(200);
+      expect((prisma as any).gamingCenter.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            slug: 'پلی-زون-تجریش-2',
+          }),
+        })
+      );
     });
   });
 });

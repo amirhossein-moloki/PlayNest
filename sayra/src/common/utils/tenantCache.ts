@@ -84,7 +84,7 @@ export async function resolveTenantBySlug(slug: string): Promise<CachedTenant | 
     }
   }
 
-  const gamingCenter = await prisma.gamingCenter.findUnique({
+  let gamingCenter = await prisma.gamingCenter.findUnique({
     where: { slug, isActive: true },
     select: {
       id: true,
@@ -94,6 +94,28 @@ export async function resolveTenantBySlug(slug: string): Promise<CachedTenant | 
       verificationStatus: true,
     },
   });
+
+  if (!gamingCenter && typeof prisma.gamingCenterSlugHistory?.findUnique === 'function') {
+    const history = await Promise.resolve(
+      prisma.gamingCenterSlugHistory.findUnique({
+        where: { slug },
+        select: { gamingCenterId: true },
+      })
+    ).catch(() => null);
+
+    if (history?.gamingCenterId) {
+      gamingCenter = await prisma.gamingCenter.findFirst({
+        where: { id: history.gamingCenterId, isActive: true },
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          isActive: true,
+          verificationStatus: true,
+        },
+      });
+    }
+  }
 
   if (gamingCenter) {
     void cacheTenant(gamingCenter);

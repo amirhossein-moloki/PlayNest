@@ -11,6 +11,7 @@ import { invalidateTenantCache } from '../../common/utils/tenantCache';
 import { invalidateAllPublicDiscoveryCaches } from '../../common/utils/publicCache';
 import { recordGamingCenterChangeEvent } from '../integrations/outbox.service';
 import { buildPersianArabicSearchVariants } from '../../common/utils/searchText';
+import { recordGamingCenterSlugChange } from '../../common/utils/gamingCenterSlug';
 
 export const PlatformAdminStation = {
   async getAllGamingCenters(query?: {
@@ -115,9 +116,10 @@ export const PlatformAdminStation = {
       throw new AppError('GamingCenter not found', httpStatus.NOT_FOUND);
     }
 
-    if (data.slug && data.slug !== center.slug) {
+    const isSlugChanging = Boolean(data.slug && center.slug && data.slug !== center.slug);
+    if (isSlugChanging && data.slug) {
       const existing = await PlatformAdminRepo.findGamingCenterBySlug(data.slug);
-      if (existing) {
+      if (existing && existing.id !== gamingCenterId) {
         throw new AppError('A gamingCenter with this slug already exists', httpStatus.CONFLICT);
       }
     }
@@ -138,6 +140,10 @@ export const PlatformAdminStation = {
     }
 
     const updated = await PlatformAdminRepo.updateGamingCenter(gamingCenterId, updatePayload);
+
+    if (isSlugChanging && data.slug && center.slug) {
+      await recordGamingCenterSlugChange(prisma, gamingCenterId, center.slug, data.slug);
+    }
 
     void invalidateTenantCache(gamingCenterId, center.slug, updated?.slug);
     void invalidateAllPublicDiscoveryCaches();
