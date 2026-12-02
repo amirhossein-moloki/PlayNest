@@ -1,12 +1,21 @@
 import { addMinutes, differenceInMinutes } from 'date-fns';
-import { WaitlistStatus, WaitlistOfferStatus, SessionActorType, UserRole, NotificationType, Prisma } from '@prisma/client';
+import {
+  DiscountFundingSource,
+  WaitlistStatus,
+  WaitlistOfferStatus,
+  SessionActorType,
+  UserRole,
+  NotificationType,
+  Prisma,
+  ReservationSource,
+} from '@prisma/client';
 import { WaitlistRepo } from './waitlist.repo';
 import { ReservationRepo } from '../reservation/reservation.repo';
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
 import { normalizePhone } from '../../common/utils/phone';
 import { validateLeadTime, validateOperatingHours, validateStationAvailability } from '../reservation/reservation.validation';
-import { discountsStation } from '../discounts/discounts.station';
+import { calculateFinancialBreakdown, discountsStation } from '../discounts/discounts.station';
 import { calculateBasePrice } from '../../common/utils/money';
 import { auditService } from '../audit/audit.station';
 import { NotificationStation } from '../notifications/notifications.station';
@@ -368,6 +377,21 @@ export const waitlistStation = {
       );
 
       const finalPrice = Math.max(0, basePrice - discountAmount);
+      const discountFundingSource =
+        applicableDiscount && discountAmount > 0 ? DiscountFundingSource.MERCHANT_FUNDED : null;
+      const breakdown =
+        typeof calculateFinancialBreakdown === 'function'
+          ? await Promise.resolve(
+              calculateFinancialBreakdown(
+                gamingCenterId,
+                basePrice,
+                discountAmount,
+                discountFundingSource,
+                tx,
+                ReservationSource.ONLINE
+              )
+            ).catch(() => null)
+          : null;
 
       // 4. Create reservation
       let createdByUserId = actor.id;
@@ -399,7 +423,12 @@ export const waitlistStation = {
             stationType: station.stationType,
           },
           totalHours: durationHours,
-          totalPrice: finalPrice,
+          totalPrice: breakdown ? breakdown.customerPayableAmount : finalPrice,
+          originalAmount: breakdown ? breakdown.originalAmount : basePrice,
+          customerPayableAmount: breakdown ? breakdown.customerPayableAmount : finalPrice,
+          platformFundedDiscount: breakdown ? breakdown.platformFundedDiscount : 0,
+          merchantPayoutAmount: breakdown ? breakdown.merchantPayoutAmount : finalPrice,
+          discountFundingSource,
           discountAmount,
           discountId: applicableDiscount?.id,
         },

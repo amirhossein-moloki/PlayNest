@@ -36,6 +36,7 @@ export const DiscountsRepo = {
     const where: Prisma.DiscountCampaignWhereInput = {
       code: { equals: code, mode: 'insensitive' },
       isActive: true,
+      deletedAt: null,
     };
     if (gamingCenterId) {
       where.OR = [
@@ -56,6 +57,7 @@ export const DiscountsRepo = {
       SELECT * FROM "DiscountCampaign"
       WHERE LOWER("code") = LOWER(${code})
         AND "isActive" = true
+        AND "deletedAt" IS NULL
         AND ("gamingCenterId" = ${gamingCenterId} OR "gamingCenterId" IS NULL)
       FOR UPDATE
     `;
@@ -101,26 +103,38 @@ export const DiscountsRepo = {
   async countUserCampaignUsages(
     campaignId: string,
     customerAccountId: string,
-    tx?: Prisma.TransactionClient
+    tx?: Prisma.TransactionClient,
+    excludeReservationId?: string
   ): Promise<number> {
     const client = tx || prisma;
     const now = new Date();
-    return client.discountUsage.count({
-      where: {
-        campaignId,
-        customerAccountId,
-        OR: [
-          { status: 'REDEEMED' },
-          {
-            status: 'RESERVED',
-            OR: [
-              { expiresAt: null },
-              { expiresAt: { gt: now } },
-            ],
-          },
-        ],
-      },
-    });
+    const where: Prisma.DiscountUsageWhereInput = {
+      campaignId,
+      customerAccountId,
+      OR: [
+        { status: 'REDEEMED' },
+        {
+          status: 'RESERVED',
+          OR: [
+            { expiresAt: null },
+            { expiresAt: { gt: now } },
+          ],
+        },
+      ],
+    };
+
+    if (excludeReservationId) {
+      where.AND = [
+        {
+          OR: [
+            { reservationId: null },
+            { reservationId: { not: excludeReservationId } },
+          ],
+        },
+      ];
+    }
+
+    return client.discountUsage.count({ where });
   },
 
   async lockCampaignForUpdate(
@@ -153,16 +167,28 @@ export const DiscountsRepo = {
     tx?: Prisma.TransactionClient
   ): Promise<DiscountCampaign[]> {
     const client = tx || prisma;
+    if (!client?.discountCampaign?.findMany) {
+      return [];
+    }
     return client.discountCampaign.findMany({
       where: {
         deletedAt: null,
-        status: 'ACTIVE',
         isActive: true,
         startAt: { lte: atTime },
         endAt: { gte: atTime },
-        OR: [
-          { gamingCenterId },
-          { gamingCenterId: null },
+        AND: [
+          {
+            OR: [
+              { gamingCenterId },
+              { gamingCenterId: null },
+            ],
+          },
+          {
+            OR: [
+              { status: 'ACTIVE' },
+              { status: null },
+            ],
+          },
         ],
       },
       orderBy: { createdAt: 'desc' },

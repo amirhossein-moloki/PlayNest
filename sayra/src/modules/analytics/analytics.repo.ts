@@ -1,5 +1,6 @@
 import { CommissionStatus, CommissionType, Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
+import { isPlatformFundedDiscountSource } from '../discounts/discounts.station';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 
 export const AnalyticsRepo = {
@@ -169,10 +170,10 @@ export const AnalyticsRepo = {
       grossOriginalAmount += r.originalAmount || (r.totalPrice + r.discountAmount);
       totalDiscount += r.discountAmount;
 
-      if (r.discountFundingSource === 'MERCHANT_FUNDED') {
-        merchantFunded += r.discountAmount;
+      if (isPlatformFundedDiscountSource(r.discountFundingSource)) {
+        platformFunded += r.platformFundedDiscount > 0 ? r.platformFundedDiscount : r.discountAmount;
       } else {
-        platformFunded += r.platformFundedDiscount || r.discountAmount;
+        merchantFunded += r.discountAmount;
       }
     }
 
@@ -1292,6 +1293,7 @@ export const AnalyticsRepo = {
           totalPrice: true,
           discountAmount: true,
           platformFundedDiscount: true,
+          discountFundingSource: true,
           campaignId: true,
           voucherCode: true,
           utmSource: true,

@@ -725,7 +725,16 @@ export const CustomerPanelStation = {
         reservation.customerAccountId,
         reservation.voucherCode,
         tx,
-        reservation.source
+        reservation.source,
+        {
+          selectedDiscountId: reservation.campaignId || reservation.discountId,
+          selectedType: reservation.campaignId
+            ? 'CAMPAIGN'
+            : reservation.discountId
+              ? 'DIRECT_DISCOUNT'
+              : undefined,
+          excludeReservationId: reservation.id,
+        }
       );
 
       const updatedReservation = await ReservationRepo.updateReservation(
@@ -744,6 +753,7 @@ export const CustomerPanelStation = {
           discountFundingSource: financials.discountFundingSource,
           campaignId: financials.campaignId,
           discountId: financials.discountId,
+          voucherCode: financials.voucherCode,
         },
         tx
       );

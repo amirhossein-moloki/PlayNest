@@ -2,6 +2,7 @@ import logger from '../../config/logger';
 import { env } from '../../config/env';
 import { BookingHoldRepo } from '../../modules/booking-hold/booking-hold.repo';
 import { PaymentsRepo } from '../../modules/payments/payments.repo';
+import { discountsStation } from '../../modules/discounts/discounts.station';
 import { BookingHoldStatus, PaymentStatus } from '@prisma/client';
 import { runWithSystemContext } from '../../common/context/request-context';
 import { withDistributedLock } from '../../common/utils/distributedLock';
@@ -108,6 +109,10 @@ export class BookingHoldExpiryWorker {
                       PaymentStatus.CANCELED,
                       'Booking hold expired before payment completion'
                     );
+                  } else if (typeof discountsStation?.releaseDiscountForBookingHold === 'function') {
+                    await Promise.resolve(
+                      discountsStation.releaseDiscountForBookingHold(lockedHold.id, 'HOLD_EXPIRED', tx)
+                    ).catch(() => {});
                   }
 
                   result.expiredCount++;

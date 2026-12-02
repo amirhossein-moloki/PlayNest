@@ -1,6 +1,45 @@
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
 
+export interface PayableReservationSnapshot {
+  originalAmount?: number | null;
+  discountAmount?: number | null;
+  customerPayableAmount?: number | null;
+  totalPrice?: number | null;
+}
+
+/**
+ * Resolves the authoritative amount the customer must pay for a reservation or group booking.
+ * - Preserves legitimate 0 payable amounts on 100%-discounted bookings when originalAmount > 0.
+ * - Guards legacy rows where customerPayableAmount defaulted to 0 before snapshots existed.
+ */
+export function resolveReservationPayableAmount(
+  entity: PayableReservationSnapshot | null | undefined
+): number {
+  if (!entity) return 0;
+
+  const original = Number(entity.originalAmount ?? 0);
+  const discount = Number(entity.discountAmount ?? 0);
+  const customerPayable = entity.customerPayableAmount;
+  const totalPrice = Number(entity.totalPrice ?? 0);
+
+  if (original > 0) {
+    if (customerPayable !== null && customerPayable !== undefined && customerPayable >= 0) {
+      if (customerPayable === 0 && discount < original && totalPrice > 0) {
+        return Math.max(0, Math.round(original - discount));
+      }
+      return Math.max(0, Math.round(customerPayable));
+    }
+    return Math.max(0, Math.round(original - discount));
+  }
+
+  if (customerPayable !== null && customerPayable !== undefined && customerPayable > 0) {
+    return Math.max(0, Math.round(customerPayable));
+  }
+
+  return Math.max(0, Math.round(totalPrice));
+}
+
 export interface PaymentSplitResult {
   totalAmount: number;
   walletContribution: number;

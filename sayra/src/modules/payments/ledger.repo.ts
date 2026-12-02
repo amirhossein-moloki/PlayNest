@@ -113,6 +113,104 @@ const createAdjustmentEntry = async (
   });
 };
 
+const createPlatformSubsidyEntry = async (
+  tx: Tx,
+  data: {
+    gamingCenterId: string;
+    reservationId: string;
+    paymentId?: string | null;
+    amount: number;
+    currency: string;
+    description?: string;
+    metadata?: Record<string, unknown>;
+  }
+) => {
+  const roundedAmount = Math.round(data.amount);
+  if (roundedAmount <= 0 || !tx?.ledgerEntry?.findUnique || !tx?.ledgerEntry?.create) {
+    return null;
+  }
+
+  const idempotencyKey = `platform-subsidy-${data.reservationId}`;
+  const existing = await tx.ledgerEntry.findUnique({
+    where: { idempotencyKey },
+  });
+
+  if (existing) {
+    return existing;
+  }
+
+  return tx.ledgerEntry.create({
+    data: {
+      gamingCenter: { connect: { id: data.gamingCenterId } },
+      ...(data.paymentId ? { payment: { connect: { id: data.paymentId } } } : {}),
+      entryType: LedgerEntryType.PLATFORM_DISCOUNT_SUBSIDY,
+      amount: roundedAmount,
+      currency: data.currency || 'IRR',
+      idempotencyKey,
+      description: data.description || `Platform-funded discount subsidy for reservation ${data.reservationId}`,
+      metadata: {
+        reservationId: data.reservationId,
+        ...(data.metadata || {}),
+      } as Prisma.InputJsonValue,
+    },
+  });
+};
+
+const createPlatformSubsidyReversalEntry = async (
+  tx: Tx,
+  data: {
+    gamingCenterId?: string;
+    reservationId: string;
+    reason?: string;
+    metadata?: Record<string, unknown>;
+  }
+) => {
+  if (!tx?.ledgerEntry?.findUnique || !tx?.ledgerEntry?.create) {
+    return null;
+  }
+
+  const originalKey = `platform-subsidy-${data.reservationId}`;
+  const original = await tx.ledgerEntry.findUnique({
+    where: { idempotencyKey: originalKey },
+  });
+
+  if (!original || original.amount <= 0) {
+    return null;
+  }
+
+  const reversalKey = `platform-subsidy-reversal-${data.reservationId}`;
+  const existingReversal = await tx.ledgerEntry.findUnique({
+    where: { idempotencyKey: reversalKey },
+  });
+
+  if (existingReversal) {
+    return existingReversal;
+  }
+
+  const effectiveCenterId = data.gamingCenterId || original.gamingCenterId;
+
+  return tx.ledgerEntry.create({
+    data: {
+      gamingCenter: { connect: { id: effectiveCenterId } },
+      ...(original.paymentId ? { payment: { connect: { id: original.paymentId } } } : {}),
+      entryType: LedgerEntryType.PLATFORM_DISCOUNT_SUBSIDY_REVERSAL,
+      amount: original.amount,
+      currency: original.currency || 'IRR',
+      idempotencyKey: reversalKey,
+      description:
+        data.reason
+          ? `Platform discount subsidy reversal for reservation ${data.reservationId}: ${data.reason}`
+          : `Platform discount subsidy reversal for reservation ${data.reservationId}`,
+      metadata: {
+        reservationId: data.reservationId,
+        originalSubsidyLedgerId: original.id,
+        reason: data.reason ?? null,
+        ...(data.metadata || {}),
+      } as Prisma.InputJsonValue,
+    },
+  });
+};
+
 const getLedgerHistory = async (
   params: {
     gamingCenterId: string;
@@ -166,5 +264,7 @@ export const LedgerRepo = {
   createCollectionEntry,
   createRefundEntry,
   createAdjustmentEntry,
+  createPlatformSubsidyEntry,
+  createPlatformSubsidyReversalEntry,
   getLedgerHistory,
 };

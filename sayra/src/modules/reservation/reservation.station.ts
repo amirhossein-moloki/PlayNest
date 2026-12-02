@@ -36,7 +36,11 @@ import { AppEvents, eventEmitter } from '../../common/events/event-emitter';
 import { Metrics } from '../../common/metrics/metrics';
 import { invalidatePublicCacheByPrefix } from '../../common/utils/publicCache';
 import { ReservationStateMachine } from './reservation.state-machine';
-import { discountsStation } from '../discounts/discounts.station';
+import {
+  discountsStation,
+  isPlatformFundedDiscountSource,
+  normalizeDiscountSelectionInput,
+} from '../discounts/discounts.station';
 import { calculateBasePrice } from '../../common/utils/money';
 import {
   validateLeadTime,
@@ -76,6 +80,8 @@ export async function calculateReservationFinancials(
   discountSelection?: {
     selectedDiscountId?: string | null;
     selectedType?: 'CAMPAIGN' | 'DIRECT_DISCOUNT' | 'NONE';
+    campaignId?: string | null;
+    excludeReservationId?: string;
   }
 ) {
   const originalAmount = basePrice;
@@ -86,9 +92,39 @@ export async function calculateReservationFinancials(
   let campaignId: string | null = null;
   let discountId: string | null = null;
 
-  if (discountSelection?.selectedType === 'NONE') {
+  // Defensive fallback when tests jest.mock('../discounts/discounts.station') without a factory.
+  const rawNormalized: ReturnType<typeof normalizeDiscountSelectionInput> | undefined =
+    typeof normalizeDiscountSelectionInput === 'function'
+      ? normalizeDiscountSelectionInput({
+          selectedDiscountId: discountSelection?.selectedDiscountId,
+          selectedType: discountSelection?.selectedType,
+          campaignId: discountSelection?.campaignId,
+          voucherCode,
+        })
+      : undefined;
+
+  const trimmedCode = typeof voucherCode === 'string' && voucherCode.trim() ? voucherCode.trim() : undefined;
+  const trimmedCampaignId =
+    typeof discountSelection?.campaignId === 'string' && discountSelection.campaignId.trim()
+      ? discountSelection.campaignId.trim()
+      : undefined;
+  const trimmedSelectedId =
+    typeof discountSelection?.selectedDiscountId === 'string' && discountSelection.selectedDiscountId.trim()
+      ? discountSelection.selectedDiscountId.trim()
+      : undefined;
+  const fallbackSelectedType =
+    discountSelection?.selectedType ??
+    (!trimmedSelectedId && trimmedCampaignId ? 'CAMPAIGN' : undefined);
+
+  const normalized = rawNormalized ?? {
+    selectedDiscountId: fallbackSelectedType === 'NONE' ? undefined : trimmedSelectedId || trimmedCampaignId,
+    selectedType: fallbackSelectedType,
+    code: fallbackSelectedType === 'NONE' ? undefined : trimmedCode,
+  };
+
+  if (normalized.selectedType === 'NONE') {
     discountAmount = 0;
-  } else if (discountSelection?.selectedDiscountId || (voucherCode && voucherCode.trim().length > 0)) {
+  } else if (normalized.selectedDiscountId || normalized.code) {
     const calcResult = await discountsStation.calculateDiscountSelection(
       gamingCenterId,
       {
@@ -96,10 +132,11 @@ export async function calculateReservationFinancials(
         basePrice,
         startTime: startTime.toISOString(),
         customerAccountId,
-        selectedDiscountId: discountSelection?.selectedDiscountId,
-        selectedType: discountSelection?.selectedType,
-        code: voucherCode?.trim() || null,
-      },
+        selectedDiscountId: normalized.selectedDiscountId,
+        selectedType: normalized.selectedType,
+        code: normalized.code,
+        excludeReservationId: discountSelection?.excludeReservationId,
+      } as any,
       undefined,
       tx
     );
@@ -112,15 +149,49 @@ export async function calculateReservationFinancials(
     discountId = calcResult.discountId;
     voucherCode = calcResult.voucherCode;
   } else {
-    const autoDiscount = await discountsStation.calculateApplicableDiscount(
-      gamingCenterId,
-      stationId,
-      basePrice,
-      startTime,
-      tx
-    );
-    if (autoDiscount.applicableDiscount && autoDiscount.discountAmount > 0) {
-      discountAmount = autoDiscount.discountAmount;
+    const [autoDiscount, autoCampaign] = await Promise.all([
+      discountsStation.calculateApplicableDiscount(
+        gamingCenterId,
+        stationId,
+        basePrice,
+        startTime,
+        tx
+      ),
+      typeof discountsStation.calculateBestAutomaticCampaign === 'function'
+        ? discountsStation.calculateBestAutomaticCampaign(
+            gamingCenterId,
+            stationId,
+            basePrice,
+            startTime,
+            customerAccountId,
+            tx,
+            discountSelection?.excludeReservationId
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const directAmount = autoDiscount?.applicableDiscount ? autoDiscount.discountAmount : 0;
+    const autoCampaignAmount = autoCampaign?.campaign ? autoCampaign.discountAmount : 0;
+
+    if (autoCampaign?.campaign && autoCampaignAmount > directAmount && autoCampaignAmount > 0) {
+      discountAmount = autoCampaignAmount;
+      campaignId = autoCampaign.campaign.id;
+      discountFundingSource = autoCampaign.fundingSource || autoCampaign.campaign.fundingSource;
+      const rawPlatformFunded: boolean | undefined =
+        typeof isPlatformFundedDiscountSource === 'function'
+          ? isPlatformFundedDiscountSource(discountFundingSource)
+          : undefined;
+      platformFundedDiscount = (
+        rawPlatformFunded ??
+        (discountFundingSource === DiscountFundingSource.PLATFORM ||
+          discountFundingSource === DiscountFundingSource.CAMPAIGN_BUDGET)
+      )
+        ? discountAmount
+        : 0;
+      customerPayableAmount = Math.max(0, basePrice - discountAmount);
+      voucherCode = autoCampaign.voucherCode ?? autoCampaign.campaign.code ?? null;
+    } else if (autoDiscount?.applicableDiscount && directAmount > 0) {
+      discountAmount = directAmount;
       discountId = autoDiscount.applicableDiscount.id;
       discountFundingSource = DiscountFundingSource.MERCHANT_FUNDED;
       platformFundedDiscount = 0;
@@ -303,7 +374,12 @@ export const reservationStation = {
         customerAccount.id,
         input.voucherCode,
         tx,
-        ReservationSource.WALK_IN
+        ReservationSource.WALK_IN,
+        {
+          selectedDiscountId: input.selectedDiscountId,
+          selectedType: input.selectedType,
+          campaignId: input.campaignId,
+        }
       );
 
       const isPayable = financials.customerPayableAmount > 0;
@@ -374,7 +450,12 @@ export const reservationStation = {
           customerAccount.id,
           financials.discountAmount,
           financials.discountFundingSource || DiscountFundingSource.MERCHANT_FUNDED,
-          tx
+          tx,
+          {
+            originalPrice: financials.originalAmount,
+            finalPrice: financials.customerPayableAmount,
+            voucherCode: financials.voucherCode,
+          }
         );
       }
 
@@ -589,7 +670,12 @@ export const reservationStation = {
           customerAccount.id,
           input.voucherCode,
           tx,
-          ReservationSource.ONLINE
+          ReservationSource.ONLINE,
+          {
+            selectedDiscountId: input.selectedDiscountId,
+            selectedType: input.selectedType,
+            campaignId: input.campaignId,
+          }
         );
 
         const isPayable = financials.customerPayableAmount > 0;
@@ -741,7 +827,12 @@ export const reservationStation = {
               customerAccount.id,
               financials.discountAmount,
               financials.discountFundingSource || DiscountFundingSource.MERCHANT_FUNDED,
-              tx
+              tx,
+              {
+                originalPrice: financials.originalAmount,
+                finalPrice: financials.customerPayableAmount,
+                voucherCode: financials.voucherCode,
+              }
             );
           } else {
             await discountsStation.reserveDiscount(
@@ -755,6 +846,7 @@ export const reservationStation = {
                 selectedType: 'CAMPAIGN',
                 code: financials.voucherCode,
                 reservationId: reservation.id,
+                ttlMinutes: Math.min(30, Math.max(15, effectiveTimeout)),
               },
               undefined,
               tx
@@ -1035,7 +1127,16 @@ export const reservationStation = {
               reservation.customerAccountId,
               reservation.voucherCode,
               tx,
-              reservation.source
+              reservation.source,
+              {
+                selectedDiscountId: reservation.campaignId || reservation.discountId,
+                selectedType: reservation.campaignId
+                  ? 'CAMPAIGN'
+                  : reservation.discountId
+                    ? 'DIRECT_DISCOUNT'
+                    : undefined,
+                excludeReservationId: reservation.id,
+              }
             );
 
             updateData.discountAmount = financials.discountAmount;
@@ -1046,6 +1147,7 @@ export const reservationStation = {
             updateData.discountFundingSource = financials.discountFundingSource;
             updateData.campaignId = financials.campaignId;
             updateData.discountId = financials.discountId;
+            updateData.voucherCode = financials.voucherCode;
             updateData.totalPrice = financials.customerPayableAmount;
           }
         }

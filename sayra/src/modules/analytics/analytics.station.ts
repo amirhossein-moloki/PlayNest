@@ -1,6 +1,7 @@
 import { AnalyticsRepo } from './analytics.repo';
 import { withAnalyticsCache } from './analytics.cache';
 import { resolveTimezoneAndBoundaries } from './analytics.validators';
+import { isPlatformFundedDiscountSource } from '../discounts/discounts.station';
 import { formatInTimeZone } from 'date-fns-tz';
 import { differenceInDays, subDays, addDays } from 'date-fns';
 
@@ -1178,7 +1179,9 @@ export const AnalyticsStation = {
         }
 
         entry.attributedRevenue += r.totalPrice;
-        entry.platformDiscountSubsidy += r.platformFundedDiscount || r.discountAmount || 0;
+        if (isPlatformFundedDiscountSource(r.discountFundingSource)) {
+          entry.platformDiscountSubsidy += r.platformFundedDiscount > 0 ? r.platformFundedDiscount : (r.discountAmount || 0);
+        }
 
         if (isNewCust) {
           entry.attributedNewCustomers.add(r.customerAccountId);
@@ -1288,10 +1291,10 @@ export const AnalyticsStation = {
       let cohortType: CohortCustomer['cohortType'] = 'NON_DISCOUNTED';
 
       if (isDiscounted) {
-        if (initial.discountFundingSource === 'MERCHANT_FUNDED') {
-          cohortType = 'MERCHANT_DISCOUNTED';
-        } else {
+        if (isPlatformFundedDiscountSource(initial.discountFundingSource)) {
           cohortType = 'PLATFORM_DISCOUNTED';
+        } else {
+          cohortType = 'MERCHANT_DISCOUNTED';
         }
       }
 

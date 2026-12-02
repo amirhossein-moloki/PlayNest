@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { Prisma, SessionActorType } from '@prisma/client';
+import { DiscountFundingSource, Prisma, SessionActorType } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
@@ -10,6 +10,15 @@ import {
 } from './campaigns.validators';
 import { auditService } from '../audit/audit.station';
 import { RequestActor } from '../../types/express';
+import {
+  invalidateAllPublicDiscoveryCaches,
+  invalidatePublicCacheByPrefix,
+} from '../../common/utils/publicCache';
+
+function invalidateCampaignCaches() {
+  void invalidateAllPublicDiscoveryCaches();
+  void invalidatePublicCacheByPrefix('public:avail:');
+}
 
 function mapCampaignDto(c: any) {
   return {
@@ -22,6 +31,9 @@ function mapCampaignDto(c: any) {
     discountValue: c.discountValue ?? c.value,
     maxDiscountAmount: c.maxDiscountAmount,
     minOrderAmount: c.minOrderAmount ?? c.minReservationAmount,
+    fundingSource: c.fundingSource ?? DiscountFundingSource.PLATFORM,
+    totalBudget: c.totalBudget ?? null,
+    usedBudget: c.usedBudget ?? 0,
     scopeType: c.scopeType || 'GLOBAL',
     targetType: c.targetType || 'GAMING_CENTER',
     targetId: c.targetId ?? null,
@@ -223,6 +235,8 @@ export const PlatformCampaignsStation = {
       maxDiscountAmount: input.maxDiscountAmount,
       minOrderAmount: input.minOrderAmount ?? 0,
       minReservationAmount: input.minOrderAmount ?? 0,
+      fundingSource: input.fundingSource ?? DiscountFundingSource.PLATFORM,
+      totalBudget: input.totalBudget ?? null,
       scopeType: input.scopeType,
       targetType: input.targetType ?? 'GAMING_CENTER',
       targetId: input.targetId ?? null,
@@ -260,6 +274,8 @@ export const PlatformCampaignsStation = {
         userAgent: context?.userAgent,
       });
     }
+
+    invalidateCampaignCaches();
 
     return mapCampaignDto(campaign);
   },
@@ -340,6 +356,8 @@ export const PlatformCampaignsStation = {
       updateData.minOrderAmount = input.minOrderAmount;
       updateData.minReservationAmount = input.minOrderAmount;
     }
+    if (input.fundingSource !== undefined) updateData.fundingSource = input.fundingSource;
+    if (input.totalBudget !== undefined) updateData.totalBudget = input.totalBudget;
     if (input.scopeType !== undefined) updateData.scopeType = input.scopeType;
     if (input.targetType !== undefined) updateData.targetType = input.targetType;
     if (input.targetId !== undefined) updateData.targetId = input.targetId;
@@ -381,6 +399,8 @@ export const PlatformCampaignsStation = {
         userAgent: context?.userAgent,
       });
     }
+
+    invalidateCampaignCaches();
 
     return mapCampaignDto(updated);
   },
@@ -424,6 +444,8 @@ export const PlatformCampaignsStation = {
         userAgent: context?.userAgent,
       });
     }
+
+    invalidateCampaignCaches();
 
     return { message: 'Campaign deleted successfully.' };
   },

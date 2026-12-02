@@ -1,4 +1,12 @@
-import { Prisma, BookingHoldStatus, ReservationStatus, PaymentStatus, ReservationPaymentState, ReservationSource } from '@prisma/client';
+import {
+  DiscountFundingSource,
+  Prisma,
+  BookingHoldStatus,
+  ReservationStatus,
+  PaymentStatus,
+  ReservationPaymentState,
+  ReservationSource,
+} from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { generateUniqueCheckInCode } from '../reservation/reservation.code';
 
@@ -202,7 +210,14 @@ export const BookingHoldRepo = {
       durationMinutes: number;
       playerCount: number;
       totalAmount: number;
+      originalAmount?: number;
       extraControllersTotalCost?: number;
+      discountAmount?: number;
+      platformFundedDiscount?: number;
+      discountFundingSource?: DiscountFundingSource | null;
+      campaignId?: string | null;
+      discountId?: string | null;
+      voucherCode?: string | null;
       currency: string;
       status: BookingHoldStatus;
       expiresAt: Date;
@@ -212,9 +227,15 @@ export const BookingHoldRepo = {
         stationId: string;
         staffId?: string;
         price: number;
+        originalAmount?: number;
         extraControllersTotalCost?: number;
         discountAmount: number;
-        discountId?: string;
+        platformFundedDiscount?: number;
+        merchantPayoutAmount?: number;
+        discountFundingSource?: DiscountFundingSource | null;
+        campaignId?: string | null;
+        discountId?: string | null;
+        voucherCode?: string | null;
         stationSnapshot: Prisma.InputJsonValue;
         extraControllers?: Array<{
           extraControllerId: string;
@@ -237,7 +258,14 @@ export const BookingHoldRepo = {
         durationMinutes: data.durationMinutes,
         playerCount: data.playerCount,
         totalAmount: data.totalAmount,
+        originalAmount: data.originalAmount ?? 0,
         extraControllersTotalCost: data.extraControllersTotalCost ?? 0,
+        discountAmount: data.discountAmount ?? 0,
+        platformFundedDiscount: data.platformFundedDiscount ?? 0,
+        discountFundingSource: data.discountFundingSource ?? null,
+        campaignId: data.campaignId ?? null,
+        discountId: data.discountId ?? null,
+        voucherCode: data.voucherCode ?? null,
         currency: data.currency,
         status: data.status,
         expiresAt: data.expiresAt,
@@ -248,9 +276,15 @@ export const BookingHoldRepo = {
             stationId: item.stationId,
             staffId: item.staffId,
             price: item.price,
+            originalAmount: item.originalAmount ?? 0,
             extraControllersTotalCost: item.extraControllersTotalCost ?? 0,
             discountAmount: item.discountAmount,
-            discountId: item.discountId,
+            platformFundedDiscount: item.platformFundedDiscount ?? 0,
+            merchantPayoutAmount: item.merchantPayoutAmount ?? 0,
+            discountFundingSource: item.discountFundingSource ?? null,
+            campaignId: item.campaignId ?? null,
+            discountId: item.discountId ?? null,
+            voucherCode: item.voucherCode ?? null,
             stationSnapshot: item.stationSnapshot,
             ...(item.extraControllers && item.extraControllers.length > 0
               ? {
@@ -328,7 +362,33 @@ export const BookingHoldRepo = {
     }
 
     const totalHours = hold.durationMinutes / 60;
-    const aggregateDiscount = hold.items.reduce((sum, item) => sum + item.discountAmount, 0);
+    const aggregateDiscount =
+      hold.discountAmount && hold.discountAmount > 0
+        ? hold.discountAmount
+        : hold.items.reduce((sum, item) => sum + item.discountAmount, 0);
+    const aggregateOriginal =
+      hold.originalAmount && hold.originalAmount > 0
+        ? hold.originalAmount
+        : hold.items.reduce(
+            (sum, item) =>
+              sum +
+              (item.originalAmount && item.originalAmount > 0
+                ? item.originalAmount
+                : item.price + (item.discountAmount ?? 0)),
+            0
+          );
+    const aggregatePlatformFunded =
+      hold.platformFundedDiscount && hold.platformFundedDiscount > 0
+        ? hold.platformFundedDiscount
+        : hold.items.reduce((sum, item) => sum + (item.platformFundedDiscount ?? 0), 0);
+    const aggregateMerchantPayout = hold.items.reduce(
+      (sum, item) => sum + (item.merchantPayoutAmount ?? 0),
+      0
+    );
+    const resolvedGroupFundingSource =
+      hold.discountFundingSource ??
+      hold.items.find((i) => i.discountFundingSource)?.discountFundingSource ??
+      (hold.discountId && !hold.campaignId ? DiscountFundingSource.MERCHANT_FUNDED : null);
 
     // 1. Create GroupBooking with CONFIRMED and PAID
     const groupBooking = await tx.groupBooking.create({
@@ -341,18 +401,43 @@ export const BookingHoldRepo = {
         endTime: hold.endTime,
         totalHours,
         totalPrice: hold.totalAmount,
+        originalAmount: aggregateOriginal,
+        customerPayableAmount: hold.totalAmount,
         extraControllersTotalCost: hold.extraControllersTotalCost ?? 0,
         discountAmount: aggregateDiscount,
+        platformFundedDiscount: aggregatePlatformFunded,
+        merchantPayoutAmount: aggregateMerchantPayout,
+        discountFundingSource: resolvedGroupFundingSource,
+        campaignId: hold.campaignId ?? null,
+        voucherCode: hold.voucherCode ?? null,
         status: ReservationStatus.CONFIRMED,
         paymentState: ReservationPaymentState.PAID,
         note: hold.note,
         items: {
-          create: hold.items.map((item) => ({
-            stationId: item.stationId,
-            staffId: item.staffId,
-            price: item.price,
-            discountAmount: item.discountAmount,
-          })),
+          create: hold.items.map((item) => {
+            const itemOrig =
+              item.originalAmount && item.originalAmount > 0
+                ? item.originalAmount
+                : item.price + (item.discountAmount ?? 0);
+            const itemCampaignId = item.campaignId ?? hold.campaignId ?? null;
+            const itemFundingSource =
+              item.discountFundingSource ??
+              (item.discountAmount > 0
+                ? hold.discountFundingSource ??
+                  (item.discountId && !itemCampaignId ? DiscountFundingSource.MERCHANT_FUNDED : null)
+                : null);
+            return {
+              stationId: item.stationId,
+              staffId: item.staffId,
+              price: item.price,
+              originalAmount: itemOrig,
+              discountAmount: item.discountAmount,
+              platformFundedDiscount: item.platformFundedDiscount ?? 0,
+              merchantPayoutAmount: item.merchantPayoutAmount ?? 0,
+              discountFundingSource: itemFundingSource,
+              campaignId: itemCampaignId,
+            };
+          }),
         },
       },
       include: {
@@ -364,6 +449,19 @@ export const BookingHoldRepo = {
     const createdReservationIds: string[] = [];
     for (const item of hold.items) {
       const checkInCode = await generateUniqueCheckInCode(hold.gamingCenterId, tx);
+      const itemOrig =
+        item.originalAmount && item.originalAmount > 0
+          ? item.originalAmount
+          : item.price + (item.discountAmount ?? 0);
+      const itemCampaignId = item.campaignId ?? hold.campaignId ?? null;
+      const itemFundingSource =
+        item.discountFundingSource ??
+        (item.discountAmount > 0
+          ? hold.discountFundingSource ??
+            (item.discountId && !itemCampaignId ? DiscountFundingSource.MERCHANT_FUNDED : null)
+          : null);
+      const itemVoucherCode = item.voucherCode ?? hold.voucherCode ?? null;
+
       const reservation = await tx.reservation.create({
         data: {
           gamingCenterId: hold.gamingCenterId,
@@ -377,11 +475,16 @@ export const BookingHoldRepo = {
           endTime: hold.endTime,
           totalHours,
           totalPrice: item.price,
-          originalAmount: item.price + (item.discountAmount ?? 0),
+          originalAmount: itemOrig,
           customerPayableAmount: item.price,
           extraControllersTotalCost: item.extraControllersTotalCost ?? 0,
           discountAmount: item.discountAmount,
+          platformFundedDiscount: item.platformFundedDiscount ?? 0,
+          merchantPayoutAmount: item.merchantPayoutAmount ?? 0,
+          discountFundingSource: itemFundingSource,
+          campaignId: itemCampaignId,
           discountId: item.discountId,
+          voucherCode: itemVoucherCode,
           status: ReservationStatus.CONFIRMED,
           source: ReservationSource.ONLINE,
           checkInCode,

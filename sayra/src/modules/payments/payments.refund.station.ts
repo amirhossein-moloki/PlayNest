@@ -7,6 +7,7 @@ import { LedgerRepo } from './ledger.repo';
 import { PaymentProviderFactory } from './providers';
 import { NotificationStation } from '../notifications/notifications.station';
 import { commissionsStation } from '../commissions/commissions.station';
+import { discountsStation } from '../discounts/discounts.station';
 
 export interface RequestRefundInput {
   gamingCenterId: string;
@@ -191,15 +192,23 @@ const requestRefund = async (input: RequestRefundInput) => {
             data: { paymentState: newPaymentState },
           });
 
-          if (
-            newPaymentState === ReservationPaymentState.REFUNDED &&
-            typeof commissionsStation?.reverseCommissionForReservation === 'function'
-          ) {
-            await commissionsStation.reverseCommissionForReservation(
-              payment.reservationId,
-              { reason: reason || `Payment ${payment.id} fully refunded` },
-              tx
-            );
+          if (newPaymentState === ReservationPaymentState.REFUNDED) {
+            if (typeof commissionsStation?.reverseCommissionForReservation === 'function') {
+              await commissionsStation.reverseCommissionForReservation(
+                payment.reservationId,
+                { reason: reason || `Payment ${payment.id} fully refunded` },
+                tx
+              );
+            }
+            if (typeof discountsStation?.releaseDiscountForReservation === 'function') {
+              await Promise.resolve(
+                discountsStation.releaseDiscountForReservation(
+                  payment.reservationId,
+                  reason || `Payment ${payment.id} fully refunded`,
+                  tx
+                )
+              ).catch(() => {});
+            }
           }
         } else if (payment.groupBookingId) {
           const { totalRefundedOrPending } = await RefundsRepo.calculateRefundableBalance(
@@ -221,20 +230,28 @@ const requestRefund = async (input: RequestRefundInput) => {
                 data: { paymentState: ReservationPaymentState.REFUNDED },
               });
             }
-            if (
-              typeof tx.reservation?.findMany === 'function' &&
-              typeof commissionsStation?.reverseCommissionForReservation === 'function'
-            ) {
+            if (typeof tx.reservation?.findMany === 'function') {
               const children = await tx.reservation.findMany({
                 where: { groupBookingId: payment.groupBookingId },
                 select: { id: true },
               });
               for (const child of children) {
-                await commissionsStation.reverseCommissionForReservation(
-                  child.id,
-                  { reason: reason || `Group payment ${payment.id} fully refunded` },
-                  tx
-                );
+                if (typeof commissionsStation?.reverseCommissionForReservation === 'function') {
+                  await commissionsStation.reverseCommissionForReservation(
+                    child.id,
+                    { reason: reason || `Group payment ${payment.id} fully refunded` },
+                    tx
+                  );
+                }
+                if (typeof discountsStation?.releaseDiscountForReservation === 'function') {
+                  await Promise.resolve(
+                    discountsStation.releaseDiscountForReservation(
+                      child.id,
+                      reason || `Group payment ${payment.id} fully refunded`,
+                      tx
+                    )
+                  ).catch(() => {});
+                }
               }
             }
           }

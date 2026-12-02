@@ -10,6 +10,7 @@ import { WalletRepo } from './wallet.repo';
 import { prisma } from '../../config/prisma';
 import logger from '../../config/logger';
 import { commissionsStation } from '../commissions/commissions.station';
+import { resolveReservationPayableAmount } from '../payments/payment-calculation';
 
 export const walletService = {
   async credit(
@@ -119,12 +120,9 @@ export const walletService = {
         return;
       }
 
-      // Cap at customerPayableAmount if positive, otherwise fall back to totalPrice so discounted or child reservations
+      // Cap at authoritative payable amount so discounted or child reservations
       // only refund what was genuinely owed and paid
-      const maxRefundable =
-        reservation.customerPayableAmount > 0
-          ? reservation.customerPayableAmount
-          : (reservation.totalPrice ?? 0);
+      const maxRefundable = resolveReservationPayableAmount(reservation);
       const refundAmount = maxRefundable > 0
         ? Math.min(totalActualPaid, maxRefundable)
         : totalActualPaid;

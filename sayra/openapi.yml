@@ -2112,6 +2112,15 @@ components:
           type: number
         minOrderAmount:
           type: number
+        fundingSource:
+          type: string
+          enum: [PLATFORM, CAMPAIGN_BUDGET, MERCHANT_FUNDED]
+          default: PLATFORM
+        totalBudget:
+          type: number
+          nullable: true
+        usedBudget:
+          type: number
         scopeType:
           type: string
           enum: [GLOBAL, SPECIFIC_GAMECENTERS, SPECIFIC_DEVICE_TYPES]
@@ -2211,6 +2220,13 @@ components:
           type: number
         minOrderAmount:
           type: number
+        fundingSource:
+          type: string
+          enum: [PLATFORM, CAMPAIGN_BUDGET, MERCHANT_FUNDED]
+          default: PLATFORM
+        totalBudget:
+          type: number
+          nullable: true
         scopeType:
           type: string
           enum: [GLOBAL, SPECIFIC_GAMECENTERS, SPECIFIC_DEVICE_TYPES]
@@ -2292,6 +2308,12 @@ components:
           type: number
         minOrderAmount:
           type: number
+        fundingSource:
+          type: string
+          enum: [PLATFORM, CAMPAIGN_BUDGET, MERCHANT_FUNDED]
+        totalBudget:
+          type: number
+          nullable: true
         scopeType:
           type: string
           enum: [GLOBAL, SPECIFIC_GAMECENTERS, SPECIFIC_DEVICE_TYPES]
@@ -4126,12 +4148,19 @@ components:
         code:
           type: string
           nullable: true
+        codeType:
+          type: string
+          enum:
+          - PROMO_CODE
+          - AUTOMATIC
         discountType:
           type: string
           enum:
           - PERCENTAGE
           - FIXED_AMOUNT
         value:
+          type: number
+        originalPrice:
           type: number
         discountAmount:
           type: number
@@ -4207,12 +4236,16 @@ components:
       type: object
       required:
       - stationId
-      - basePrice
+      description: Requires either basePrice or durationHours/durationMinutes
       properties:
         stationId:
           type: string
         basePrice:
           type: number
+        durationHours:
+          type: number
+        durationMinutes:
+          type: integer
         startTime:
           type: string
           format: date-time
@@ -4227,6 +4260,9 @@ components:
           - CAMPAIGN
           - DIRECT_DISCOUNT
           - NONE
+        campaignId:
+          type: string
+          nullable: true
         code:
           type: string
           nullable: true
@@ -4284,12 +4320,16 @@ components:
       type: object
       required:
       - stationId
-      - basePrice
+      description: Requires either basePrice or durationHours/durationMinutes
       properties:
         stationId:
           type: string
         basePrice:
           type: number
+        durationHours:
+          type: number
+        durationMinutes:
+          type: integer
         startTime:
           type: string
           format: date-time
@@ -4305,6 +4345,9 @@ components:
           - CAMPAIGN
           - DIRECT_DISCOUNT
           - NONE
+        campaignId:
+          type: string
+          nullable: true
         code:
           type: string
           nullable: true
@@ -4653,13 +4696,12 @@ components:
         entryType:
           type: string
           enum:
-          - PAYMENT
-          - REFUND
-          - COMMISSION
-          - PAYOUT
-          - ADJUSTMENT
-          - TRANSFER
-          example: PAYMENT
+          - PAYMENT_COLLECTION
+          - REFUND_DISBURSEMENT
+          - COMPENSATING_ADJUSTMENT
+          - PLATFORM_DISCOUNT_SUBSIDY
+          - PLATFORM_DISCOUNT_SUBSIDY_REVERSAL
+          example: PAYMENT_COLLECTION
         amount:
           type: integer
           example: 1000000
@@ -6601,6 +6643,21 @@ paths:
                       type: string
                 note:
                   type: string
+                voucherCode:
+                  type: string
+                  nullable: true
+                selectedDiscountId:
+                  type: string
+                  nullable: true
+                selectedType:
+                  type: string
+                  enum:
+                  - CAMPAIGN
+                  - DIRECT_DISCOUNT
+                  - NONE
+                campaignId:
+                  type: string
+                  nullable: true
                 provider:
                   type: string
                   description: Optional payment provider (e.g. ZIBAL, ZARINPAL, or WALLET to enforce wallet-only payment)
@@ -6631,8 +6688,33 @@ paths:
                         format: date-time
                       paymentUrl:
                         type: string
+                        nullable: true
                       totalAmount:
                         type: integer
+                      originalAmount:
+                        type: number
+                      discountAmount:
+                        type: number
+                      customerPayableAmount:
+                        type: number
+                      platformFundedDiscount:
+                        type: number
+                      discountFundingSource:
+                        type: string
+                        nullable: true
+                        enum:
+                        - PLATFORM
+                        - CAMPAIGN_BUDGET
+                        - MERCHANT_FUNDED
+                      campaignId:
+                        type: string
+                        nullable: true
+                      discountId:
+                        type: string
+                        nullable: true
+                      voucherCode:
+                        type: string
+                        nullable: true
                       walletAmount:
                         type: integer
                       gatewayAmount:
@@ -11902,6 +11984,21 @@ paths:
                       type: string
                 note:
                   type: string
+                voucherCode:
+                  type: string
+                  nullable: true
+                selectedDiscountId:
+                  type: string
+                  nullable: true
+                selectedType:
+                  type: string
+                  enum:
+                  - CAMPAIGN
+                  - DIRECT_DISCOUNT
+                  - NONE
+                campaignId:
+                  type: string
+                  nullable: true
                 extraControllers:
                   type: array
                   items:
@@ -12025,6 +12122,21 @@ paths:
                       type: string
                 note:
                   type: string
+                voucherCode:
+                  type: string
+                  nullable: true
+                selectedDiscountId:
+                  type: string
+                  nullable: true
+                selectedType:
+                  type: string
+                  enum:
+                  - CAMPAIGN
+                  - DIRECT_DISCOUNT
+                  - NONE
+                campaignId:
+                  type: string
+                  nullable: true
                 extraControllers:
                   type: array
                   items:
@@ -17508,7 +17620,7 @@ paths:
               required:
               - code
               - stationId
-              - basePrice
+              description: Requires either basePrice or durationHours/durationMinutes
               properties:
                 code:
                   type: string
@@ -17516,6 +17628,13 @@ paths:
                   type: string
                 basePrice:
                   type: number
+                durationHours:
+                  type: number
+                durationMinutes:
+                  type: integer
+                startTime:
+                  type: string
+                  format: date-time
                 customerAccountId:
                   type: string
       responses:
@@ -18262,12 +18381,11 @@ paths:
         schema:
           type: string
           enum:
-          - PAYMENT
-          - REFUND
-          - COMMISSION
-          - PAYOUT
-          - ADJUSTMENT
-          - TRANSFER
+          - PAYMENT_COLLECTION
+          - REFUND_DISBURSEMENT
+          - COMPENSATING_ADJUSTMENT
+          - PLATFORM_DISCOUNT_SUBSIDY
+          - PLATFORM_DISCOUNT_SUBSIDY_REVERSAL
       responses:
         '200':
           description: Ledger entries
@@ -22000,6 +22118,21 @@ paths:
                   maxLength: 500
                 source:
                   type: string
+                voucherCode:
+                  type: string
+                  nullable: true
+                selectedDiscountId:
+                  type: string
+                  nullable: true
+                selectedType:
+                  type: string
+                  enum:
+                  - CAMPAIGN
+                  - DIRECT_DISCOUNT
+                  - NONE
+                campaignId:
+                  type: string
+                  nullable: true
                 useWallet:
                   type: boolean
                   description: Whether to use customer wallet balance for atomic wallet payment (rolls back on insufficient balance)
@@ -22177,6 +22310,21 @@ paths:
                 note:
                   type: string
                   maxLength: 500
+                voucherCode:
+                  type: string
+                  nullable: true
+                selectedDiscountId:
+                  type: string
+                  nullable: true
+                selectedType:
+                  type: string
+                  enum:
+                  - CAMPAIGN
+                  - DIRECT_DISCOUNT
+                  - NONE
+                campaignId:
+                  type: string
+                  nullable: true
                 useWallet:
                   type: boolean
                   description: Whether to use customer wallet balance for atomic full wallet payment (rolls back on insufficient balance)

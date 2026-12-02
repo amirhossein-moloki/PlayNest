@@ -9,6 +9,7 @@ import {
   CommissionPaymentMethod,
   PaymentProvider,
   PaymentMethod,
+  PaymentStatus,
   DiscountFundingSource,
 } from '@prisma/client';
 import { CommissionsRepo } from './commissions.repo';
@@ -31,6 +32,8 @@ import {
 import { auditService } from '../audit/audit.station';
 import { GamingCenterWalletRepo } from '../gaming-center-wallet/gamingCenterWallet.repo';
 import { gamingCenterWalletStation } from '../gaming-center-wallet/gamingCenterWallet.station';
+import { LedgerRepo } from '../payments/ledger.repo';
+import { isPlatformFundedDiscountSource } from '../discounts/discounts.station';
 
 export { getTargetPeriod };
 
@@ -142,12 +145,36 @@ export const commissionsStation = {
         (p) => p.provider !== PaymentProvider.MANUAL || p.method === PaymentMethod.WALLET
       );
 
+      const effectiveFundingSource =
+        reservation.discountFundingSource ??
+        (reservation.discountId && !reservation.campaignId
+          ? DiscountFundingSource.MERCHANT_FUNDED
+          : null);
+      const isPlatformFunded = isPlatformFundedDiscountSource(effectiveFundingSource);
+      const rawDiscountAmount = Math.round(reservation.discountAmount || 0);
+      const platformSubsidyAmount = isPlatformFunded
+        ? Math.round(
+            reservation.platformFundedDiscount && reservation.platformFundedDiscount > 0
+              ? reservation.platformFundedDiscount
+              : rawDiscountAmount
+          )
+        : 0;
+      const resolvedCustomerPayable = Math.round(
+        reservation.customerPayableAmount ?? reservation.totalPrice ?? 0
+      );
+      // 100%-discounted online reservations covered entirely by platform campaign subsidy
+      // still owe the GamingCenter its full payout (originalAmount - commission).
+      const isFullyPlatformSubsidizedOnline =
+        reservation.source === ReservationSource.ONLINE &&
+        platformSubsidyAmount > 0 &&
+        resolvedCustomerPayable === 0;
+
       // Deduct commission & settle gaming center wallet ONLY ONCE when reservation completes
-      // and ONLY for platform-collected paid reservations.
+      // and ONLY for platform-collected (or 100% platform-subsidized online) paid reservations.
       if (
         reservation.status !== ReservationStatus.COMPLETED ||
         reservation.paymentState !== ReservationPaymentState.PAID ||
-        !hasPlatformCollectedPayment
+        (!hasPlatformCollectedPayment && !isFullyPlatformSubsidizedOnline)
       ) {
         return reservation.earning ?? null;
       }
@@ -171,9 +198,15 @@ export const commissionsStation = {
       );
       const discountAmount = Math.round(reservation.discountAmount || 0);
       const grossMerchantAmount =
-        reservation.discountFundingSource === DiscountFundingSource.MERCHANT_FUNDED
+        effectiveFundingSource === DiscountFundingSource.MERCHANT_FUNDED
           ? Math.max(0, basePrice - discountAmount)
           : basePrice;
+      const merchantFundedDiscount =
+        effectiveFundingSource === DiscountFundingSource.MERCHANT_FUNDED ? discountAmount : 0;
+      const primaryPaymentId =
+        allPaidPayments.find((p) => (p as { id?: string; status?: PaymentStatus }).status === PaymentStatus.PAID && (p as { id?: string }).id)?.id ??
+        (allPaidPayments.find((p) => Boolean((p as { id?: string }).id)) as { id?: string } | undefined)?.id ??
+        null;
 
       const snapshotCurrency = (reservation.stationSnapshot as Record<string, unknown> | null)?.currency;
       const currency =
@@ -237,7 +270,7 @@ export const commissionsStation = {
         const netCredit = computeMerchantPayoutAmount(
           basePrice,
           discountAmount,
-          reservation.discountFundingSource,
+          effectiveFundingSource,
           effectiveCommission
         );
 
@@ -253,13 +286,35 @@ export const commissionsStation = {
             metadata: {
               basePrice,
               discountAmount,
-              discountFundingSource: reservation.discountFundingSource ?? null,
+              customerPayableAmount: resolvedCustomerPayable,
+              platformFundedDiscount: platformSubsidyAmount,
+              merchantFundedDiscount,
+              discountFundingSource: effectiveFundingSource ?? null,
               commissionRateBps: settledEarning.percentBps ?? null,
               targetReached: settledEarning.targetReached ?? false,
             },
           },
           tx
         );
+
+        if (platformSubsidyAmount > 0 && typeof LedgerRepo?.createPlatformSubsidyEntry === 'function') {
+          await LedgerRepo.createPlatformSubsidyEntry(tx, {
+            gamingCenterId: reservation.gamingCenterId,
+            reservationId: reservation.id,
+            paymentId: primaryPaymentId,
+            amount: platformSubsidyAmount,
+            currency: settledEarning.currency || currency,
+            metadata: {
+              campaignId: reservation.campaignId ?? null,
+              discountFundingSource: effectiveFundingSource,
+              originalAmount: basePrice,
+              discountAmount,
+              customerPayableAmount: resolvedCustomerPayable,
+              platformCommission: effectiveCommission,
+              merchantPayoutAmount: netCredit,
+            },
+          });
+        }
 
         return settledEarning;
       }
@@ -325,7 +380,7 @@ export const commissionsStation = {
       const netCredit = computeMerchantPayoutAmount(
         basePrice,
         discountAmount,
-        reservation.discountFundingSource,
+        effectiveFundingSource,
         commissionAmount
       );
 
@@ -336,6 +391,9 @@ export const commissionsStation = {
             merchantPayoutAmount: netCredit,
             ...(!reservation.originalAmount || reservation.originalAmount <= 0
               ? { originalAmount: basePrice }
+              : {}),
+            ...(!reservation.discountFundingSource && effectiveFundingSource
+              ? { discountFundingSource: effectiveFundingSource }
               : {}),
           },
         });
@@ -353,13 +411,35 @@ export const commissionsStation = {
           metadata: {
             basePrice,
             discountAmount,
-            discountFundingSource: reservation.discountFundingSource ?? null,
+            customerPayableAmount: resolvedCustomerPayable,
+            platformFundedDiscount: platformSubsidyAmount,
+            merchantFundedDiscount,
+            discountFundingSource: effectiveFundingSource ?? null,
             commissionRateBps: commission?.percentBps ?? null,
             targetReached: commission?.targetReached ?? false,
           },
         },
         tx
       );
+
+      if (platformSubsidyAmount > 0 && typeof LedgerRepo?.createPlatformSubsidyEntry === 'function') {
+        await LedgerRepo.createPlatformSubsidyEntry(tx, {
+          gamingCenterId: reservation.gamingCenterId,
+          reservationId: reservation.id,
+          paymentId: primaryPaymentId,
+          amount: platformSubsidyAmount,
+          currency,
+          metadata: {
+            campaignId: reservation.campaignId ?? null,
+            discountFundingSource: effectiveFundingSource,
+            originalAmount: basePrice,
+            discountAmount,
+            customerPayableAmount: resolvedCustomerPayable,
+            platformCommission: commissionAmount,
+            merchantPayoutAmount: netCredit,
+          },
+        });
+      }
 
       return commission;
     };
@@ -379,6 +459,12 @@ export const commissionsStation = {
       const earning = await CommissionsRepo.findEarningWithPaymentsByReservationId(reservationId, tx);
       if (!earning) {
         await gamingCenterWalletStation.reverseReservationSettlement(reservationId, options?.reason, tx);
+        if (typeof LedgerRepo?.createPlatformSubsidyReversalEntry === 'function') {
+          await LedgerRepo.createPlatformSubsidyReversalEntry(tx, {
+            reservationId,
+            reason: options?.reason,
+          });
+        }
         return null;
       }
 
@@ -387,6 +473,13 @@ export const commissionsStation = {
         earning.status === CommissionStatus.WAIVED
       ) {
         await gamingCenterWalletStation.reverseReservationSettlement(reservationId, options?.reason, tx);
+        if (typeof LedgerRepo?.createPlatformSubsidyReversalEntry === 'function') {
+          await LedgerRepo.createPlatformSubsidyReversalEntry(tx, {
+            gamingCenterId: earning.gamingCenterId,
+            reservationId,
+            reason: options?.reason,
+          });
+        }
         return earning;
       }
 
@@ -427,6 +520,13 @@ export const commissionsStation = {
       );
 
       await gamingCenterWalletStation.reverseReservationSettlement(reservationId, options?.reason, tx);
+      if (typeof LedgerRepo?.createPlatformSubsidyReversalEntry === 'function') {
+        await LedgerRepo.createPlatformSubsidyReversalEntry(tx, {
+          gamingCenterId: earning.gamingCenterId,
+          reservationId,
+          reason: options?.reason,
+        });
+      }
 
       return updated ?? { ...earning, status: targetStatus, targetContribution: false };
     };

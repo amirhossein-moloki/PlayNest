@@ -94,15 +94,21 @@ export const validatePromoCode = async (req: AppRequest, res: Response) => {
     body.stationId,
     body.basePrice,
     body.customerAccountId,
-    new Date(),
-    false
+    body.startTime ? new Date(body.startTime) : new Date(),
+    false,
+    undefined,
+    {
+      durationHours: body.durationHours,
+      durationMinutes: body.durationMinutes,
+    }
   );
 
   res.ok({
     valid: true,
     campaignId: result.campaign.id,
-    campaignName: result.campaign.name,
+    campaignName: result.campaign.title || result.campaign.name,
     code: result.campaign.code,
+    originalPrice: result.originalAmount,
     discountAmount: result.discountAmount,
     fundingSource: result.fundingSource,
     platformFundedDiscount: result.platformFundedDiscount,

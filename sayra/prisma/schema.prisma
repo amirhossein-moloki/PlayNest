@@ -467,6 +467,8 @@ enum LedgerEntryType {
   PAYMENT_COLLECTION
   REFUND_DISBURSEMENT
   COMPENSATING_ADJUSTMENT
+  PLATFORM_DISCOUNT_SUBSIDY
+  PLATFORM_DISCOUNT_SUBSIDY_REVERSAL
 }
 
 enum ReconciliationStatus {
@@ -1808,8 +1810,15 @@ model GroupBooking {
 
   totalHours                Float
   totalPrice                Float
+  originalAmount            Float                   @default(0)
+  customerPayableAmount     Float                   @default(0)
   extraControllersTotalCost Float                   @default(0)
   discountAmount            Float                   @default(0)
+  platformFundedDiscount    Float                   @default(0)
+  merchantPayoutAmount      Float                   @default(0)
+  discountFundingSource     DiscountFundingSource?
+  campaignId                String?
+  voucherCode               String?
   paymentState   ReservationPaymentState @default(UNPAID)
   status         ReservationStatus       @default(CONFIRMED)
   note           String?
@@ -1851,8 +1860,13 @@ model GroupBookingItem {
   reservationId String?      @unique
   reservation   Reservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
 
-  price          Float
-  discountAmount Float @default(0)
+  price                  Float
+  originalAmount         Float                  @default(0)
+  discountAmount         Float                  @default(0)
+  platformFundedDiscount Float                  @default(0)
+  merchantPayoutAmount   Float                  @default(0)
+  discountFundingSource  DiscountFundingSource?
+  campaignId             String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1879,6 +1893,7 @@ model BookingHold {
   playerCount     Int      @default(1)
 
   totalAmount               Int
+  originalAmount            Float             @default(0)
   extraControllersTotalCost Float             @default(0)
   currency                  String            @default("IRR")
   status      BookingHoldStatus @default(ACTIVE)
@@ -1895,6 +1910,7 @@ model BookingHold {
   campaignId             String?
   discountId             String?
   discountAmount         Float                   @default(0)
+  platformFundedDiscount Float                   @default(0)
   discountFundingSource  DiscountFundingSource?
   discountUsages         DiscountUsage[]
 
@@ -1923,9 +1939,15 @@ model BookingHoldItem {
   staffId String?
 
   price                     Float
-  extraControllersTotalCost Float   @default(0)
-  discountAmount            Float   @default(0)
+  originalAmount            Float                  @default(0)
+  extraControllersTotalCost Float                  @default(0)
+  discountAmount            Float                  @default(0)
+  platformFundedDiscount    Float                  @default(0)
+  merchantPayoutAmount      Float                  @default(0)
+  discountFundingSource     DiscountFundingSource?
+  campaignId                String?
   discountId                String?
+  voucherCode               String?
 
   stationSnapshot  Json
   extraControllers BookingHoldExtraController[]

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   DiscountValueType,
   DiscountCodeType,
+  DiscountFundingSource,
   DiscountTargetType,
   CampaignScopeType,
   CampaignTargetAudience,
@@ -37,6 +38,8 @@ export const createPlatformCampaignSchema = z.object({
       discountValue: z.number().positive('Discount value must be greater than 0'),
       maxDiscountAmount: z.number().positive().optional().nullable(),
       minOrderAmount: z.number().nonnegative().optional().nullable().default(0),
+      fundingSource: z.nativeEnum(DiscountFundingSource).optional().default(DiscountFundingSource.PLATFORM),
+      totalBudget: z.number().positive().optional().nullable(),
 
       scopeType: z.nativeEnum(CampaignScopeType).optional().default(CampaignScopeType.GLOBAL),
       targetType: z.nativeEnum(DiscountTargetType).optional().default(DiscountTargetType.GAMING_CENTER),
@@ -110,6 +113,8 @@ export const updatePlatformCampaignSchema = z.object({
       discountValue: z.number().positive().optional(),
       maxDiscountAmount: z.number().positive().optional().nullable(),
       minOrderAmount: z.number().nonnegative().optional().nullable(),
+      fundingSource: z.nativeEnum(DiscountFundingSource).optional(),
+      totalBudget: z.number().positive().optional().nullable(),
 
       scopeType: z.nativeEnum(CampaignScopeType).optional(),
       targetType: z.nativeEnum(DiscountTargetType).optional(),

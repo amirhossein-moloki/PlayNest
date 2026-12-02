@@ -76,7 +76,7 @@ export const PlatformAnalyticsRepo = {
           ...reservationWhere,
           status: { in: ['CONFIRMED', 'COMPLETED', 'IN_PROGRESS'] },
         },
-        _sum: { discountAmount: true },
+        _sum: { discountAmount: true, platformFundedDiscount: true },
       }),
       (prisma as any).earning.aggregate({
         where: {
@@ -90,9 +90,13 @@ export const PlatformAnalyticsRepo = {
     const totalPaidAmount = paidPaymentsAgg._sum.amount || 0;
     const totalRefundAmount = refundAgg._sum.amount || 0;
     const totalDiscountAmount = discountsAgg._sum.discountAmount || 0;
+    const platformFundedDiscounts = discountsAgg._sum.platformFundedDiscount || 0;
     const platformCommission = earningsAgg._sum.commissionAmount || 0;
     const totalRevenue = Math.max(0, totalPaidAmount - totalRefundAmount);
-    const gamingCentersRevenue = Math.max(0, totalRevenue - platformCommission);
+    const gamingCentersRevenue = Math.max(
+      0,
+      totalRevenue + platformFundedDiscounts - platformCommission
+    );
 
     // 2. Reservation queries
     const [

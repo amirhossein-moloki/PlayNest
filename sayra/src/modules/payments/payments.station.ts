@@ -14,7 +14,7 @@ import { PaymentsRepo } from './payments.repo';
 import { ReservationStateMachine } from '../reservation/reservation.state-machine';
 import { env } from '../../config/env';
 import { PaymentProviderFactory } from './providers';
-import { calculatePaymentSplit } from './payment-calculation';
+import { calculatePaymentSplit, resolveReservationPayableAmount } from './payment-calculation';
 import { assertCustomerOwnsWallet, getAvailableWalletBalance } from '../wallet/wallet-access.guard';
 import { prisma } from '../../config/prisma';
 import logger from '../../config/logger';
@@ -251,11 +251,7 @@ const initiatePayment = async ({
 
   // 3. Trusted server-side price & currency calculation (Backend Authority & Legacy Compatibility)
   // Prefers validated customerPayableAmount, with graceful fallback to totalPrice for legacy reservations
-  const payableCandidate = typeof reservation.customerPayableAmount === 'number' && reservation.customerPayableAmount > 0
-    ? reservation.customerPayableAmount
-    : reservation.totalPrice;
-
-  const calculatedAmount = Math.round(payableCandidate);
+  const calculatedAmount = resolveReservationPayableAmount(reservation);
   if (isNaN(calculatedAmount) || calculatedAmount <= 0) {
     await cancelUnpaidEntityOnFailure('Invalid reservation payable amount for payment.');
     throw new AppError('Invalid reservation payable amount for payment.', httpStatus.BAD_REQUEST);
@@ -663,11 +659,7 @@ const calculatePayment = async ({
     assertCustomerOwnsWallet(actor, reservation.customerAccountId);
   }
 
-  const payableCandidate = typeof reservation.customerPayableAmount === 'number' && reservation.customerPayableAmount > 0
-    ? reservation.customerPayableAmount
-    : reservation.totalPrice;
-
-  const totalAmount = Math.round(payableCandidate);
+  const totalAmount = resolveReservationPayableAmount(reservation);
   if (totalAmount <= 0) {
     throw new AppError('Invalid reservation payable amount for payment.', httpStatus.BAD_REQUEST);
   }

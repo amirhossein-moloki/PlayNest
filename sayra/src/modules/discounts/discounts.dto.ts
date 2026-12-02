@@ -95,13 +95,26 @@ export const validatePromoCodeSchema = z.object({
   params: z.object({
     gamingCenterId: idSchema(CUID_MESSAGE),
   }),
-  body: z.object({
-    code: z.string().trim().min(1, 'Code is required'),
-    stationId: z.string().min(1, 'stationId is required'),
-    basePrice: z.number().nonnegative('basePrice must be non-negative'),
-    customerAccountId: z.string().optional(),
-    startTime: z.string().datetime().optional(),
-  }),
+  body: z
+    .object({
+      code: z.string().trim().min(1, 'Code is required'),
+      stationId: z.string().min(1, 'stationId is required'),
+      basePrice: z.number().nonnegative('basePrice must be non-negative').optional(),
+      durationHours: z.number().positive().optional(),
+      durationMinutes: z.number().int().positive().optional(),
+      customerAccountId: z.string().optional(),
+      startTime: z.string().datetime().optional(),
+    })
+    .refine(
+      (data) =>
+        data.basePrice !== undefined ||
+        data.durationHours !== undefined ||
+        data.durationMinutes !== undefined,
+      {
+        message: 'Either basePrice or durationHours/durationMinutes is required.',
+        path: ['basePrice'],
+      }
+    ),
 });
 
 export const getAvailableDiscountsSchema = z.object({
@@ -123,34 +136,62 @@ export const calculateDiscountSelectionSchema = z.object({
   params: z.object({
     gamingCenterId: idSchema(CUID_MESSAGE),
   }),
-  body: z.object({
-    stationId: z.string().min(1, 'stationId is required'),
-    basePrice: z.number().nonnegative('basePrice must be non-negative'),
-    startTime: z.string().datetime().optional(),
-    customerAccountId: z.string().optional(),
-    selectedDiscountId: z.string().optional().nullable(),
-    selectedType: z.enum(['CAMPAIGN', 'DIRECT_DISCOUNT', 'NONE']).optional(),
-    code: z.string().trim().optional().nullable(),
-  }),
+  body: z
+    .object({
+      stationId: z.string().min(1, 'stationId is required'),
+      basePrice: z.number().nonnegative('basePrice must be non-negative').optional(),
+      durationHours: z.number().positive().optional(),
+      durationMinutes: z.number().int().positive().optional(),
+      startTime: z.string().datetime().optional(),
+      customerAccountId: z.string().optional(),
+      selectedDiscountId: z.string().optional().nullable(),
+      selectedType: z.enum(['CAMPAIGN', 'DIRECT_DISCOUNT', 'NONE']).optional(),
+      campaignId: z.string().optional().nullable(),
+      code: z.string().trim().optional().nullable(),
+    })
+    .refine(
+      (data) =>
+        data.basePrice !== undefined ||
+        data.durationHours !== undefined ||
+        data.durationMinutes !== undefined,
+      {
+        message: 'Either basePrice or durationHours/durationMinutes is required.',
+        path: ['basePrice'],
+      }
+    ),
 });
 
 export const reserveDiscountSchema = z.object({
   params: z.object({
     gamingCenterId: idSchema(CUID_MESSAGE),
   }),
-  body: z.object({
-    stationId: z.string().min(1, 'stationId is required'),
-    basePrice: z.number().nonnegative('basePrice must be non-negative'),
-    startTime: z.string().datetime().optional(),
-    customerAccountId: z.string().min(1, 'customerAccountId is required').optional(),
-    selectedDiscountId: z.string().optional().nullable(),
-    selectedType: z.enum(['CAMPAIGN', 'DIRECT_DISCOUNT', 'NONE']).optional(),
-    code: z.string().trim().optional().nullable(),
-    bookingHoldId: z.string().optional().nullable(),
-    reservationId: z.string().optional().nullable(),
-    idempotencyKey: z.string().trim().optional().nullable(),
-    ttlMinutes: z.number().int().min(1).max(30).optional().default(15),
-  }),
+  body: z
+    .object({
+      stationId: z.string().min(1, 'stationId is required'),
+      basePrice: z.number().nonnegative('basePrice must be non-negative').optional(),
+      durationHours: z.number().positive().optional(),
+      durationMinutes: z.number().int().positive().optional(),
+      startTime: z.string().datetime().optional(),
+      customerAccountId: z.string().min(1, 'customerAccountId is required').optional(),
+      selectedDiscountId: z.string().optional().nullable(),
+      selectedType: z.enum(['CAMPAIGN', 'DIRECT_DISCOUNT', 'NONE']).optional(),
+      campaignId: z.string().optional().nullable(),
+      code: z.string().trim().optional().nullable(),
+      bookingHoldId: z.string().optional().nullable(),
+      reservationId: z.string().optional().nullable(),
+      idempotencyKey: z.string().trim().optional().nullable(),
+      ttlMinutes: z.number().int().min(1).max(30).optional().default(15),
+    })
+    .refine(
+      (data) =>
+        data.basePrice !== undefined ||
+        data.durationHours !== undefined ||
+        data.durationMinutes !== undefined,
+      {
+        message: 'Either basePrice or durationHours/durationMinutes is required.',
+        path: ['basePrice'],
+      }
+    ),
 });
 
 export const releaseDiscountSchema = z.object({

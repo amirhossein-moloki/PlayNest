@@ -1,4 +1,15 @@
-import { Prisma, ReservationPaymentState, PaymentStatus, ReservationStatus, PaymentMethod, PaymentProvider, WalletTransactionType, CancellationCategory, CancellationActor } from '@prisma/client';
+import {
+  DiscountFundingSource,
+  Prisma,
+  ReservationPaymentState,
+  PaymentStatus,
+  ReservationStatus,
+  PaymentMethod,
+  PaymentProvider,
+  WalletTransactionType,
+  CancellationCategory,
+  CancellationActor,
+} from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import logger from '../../config/logger';
 import { validateReservationTransition, validatePaymentTransition } from './payments.state';
@@ -9,8 +20,125 @@ import { LedgerRepo } from './ledger.repo';
 import { walletService } from '../wallet/wallet.station';
 import { getAvailableWalletBalance } from '../wallet/wallet-access.guard';
 import { discountsStation } from '../discounts/discounts.station';
+import { resolveReservationPayableAmount } from './payment-calculation';
 
 type Tx = Prisma.TransactionClient;
+
+const redeemDiscountsForPaidTarget = async (
+  tx: Tx,
+  target: { reservationId?: string | null; groupBookingId?: string | null }
+) => {
+  if (typeof discountsStation?.redeemDiscount !== 'function') {
+    return;
+  }
+
+  if (target.reservationId) {
+    const redeemed = await Promise.resolve(
+      discountsStation.redeemDiscount(target.reservationId, undefined, tx)
+    ).catch((err) => {
+      logger.warn({ err, reservationId: target.reservationId }, 'Failed to redeem reserved discount on payment success');
+      return null;
+    });
+
+    if (!redeemed && typeof tx.reservation?.findUnique === 'function') {
+      const resRecord = await Promise.resolve(
+        tx.reservation.findUnique({
+          where: { id: target.reservationId },
+          select: {
+            id: true,
+            campaignId: true,
+            customerAccountId: true,
+            discountAmount: true,
+            discountFundingSource: true,
+            originalAmount: true,
+            customerPayableAmount: true,
+            voucherCode: true,
+          },
+        })
+      ).catch(() => null);
+
+      if (
+        resRecord?.campaignId &&
+        resRecord.customerAccountId &&
+        resRecord.discountAmount > 0 &&
+        typeof discountsStation?.consumeCampaignDiscount === 'function'
+      ) {
+        await Promise.resolve(
+          discountsStation.consumeCampaignDiscount(
+            resRecord.campaignId,
+            resRecord.id,
+            resRecord.customerAccountId,
+            resRecord.discountAmount,
+            resRecord.discountFundingSource || DiscountFundingSource.MERCHANT_FUNDED,
+            tx,
+            {
+              originalPrice: resRecord.originalAmount,
+              finalPrice: resRecord.customerPayableAmount,
+              voucherCode: resRecord.voucherCode,
+            }
+          )
+        ).catch((err) => {
+          logger.warn({ err, reservationId: resRecord.id }, 'Failed to consume campaign discount on payment success');
+        });
+      }
+    }
+    return;
+  }
+
+  if (target.groupBookingId && typeof tx.reservation?.findMany === 'function') {
+    const children =
+      (await Promise.resolve(
+        tx.reservation.findMany({
+          where: { groupBookingId: target.groupBookingId },
+          select: {
+            id: true,
+            campaignId: true,
+            customerAccountId: true,
+            discountAmount: true,
+            discountFundingSource: true,
+            originalAmount: true,
+            customerPayableAmount: true,
+            voucherCode: true,
+          },
+        })
+      ).catch(() => [])) || [];
+
+    let redeemedAny = false;
+    for (const child of children) {
+      const res = await Promise.resolve(
+        discountsStation.redeemDiscount(child.id, undefined, tx)
+      ).catch((err) => {
+        logger.warn({ err, reservationId: child.id }, 'Failed to redeem group child discount on payment success');
+        return null;
+      });
+      if (res) redeemedAny = true;
+    }
+
+    if (!redeemedAny && children.length > 0 && typeof discountsStation?.consumeCampaignDiscount === 'function') {
+      const firstCampChild = children.find((c) => c.campaignId && c.discountAmount > 0);
+      if (firstCampChild?.campaignId && firstCampChild.customerAccountId) {
+        const totalGroupCampDiscount = children
+          .filter((c) => c.campaignId === firstCampChild.campaignId)
+          .reduce((s, c) => s + (c.discountAmount || 0), 0);
+        await Promise.resolve(
+          discountsStation.consumeCampaignDiscount(
+            firstCampChild.campaignId,
+            firstCampChild.id,
+            firstCampChild.customerAccountId,
+            totalGroupCampDiscount,
+            firstCampChild.discountFundingSource || DiscountFundingSource.MERCHANT_FUNDED,
+            tx,
+            {
+              voucherCode: firstCampChild.voucherCode,
+            }
+          )
+        ).catch((err) => {
+          logger.warn({ err, groupBookingId: target.groupBookingId }, 'Failed to consume group campaign discount on payment success');
+        });
+      }
+    }
+  }
+};
 
 const archiveInactivePaymentIdempotencyKey = async (
   tx: Tx,
@@ -77,10 +205,19 @@ const findReservationForUpdate = async (reservationId: string, gamingCenterId?: 
     return null;
   }
 
+  const groupPayableFromHeader = resolveReservationPayableAmount(groupBooking);
+  const childPayableSum = Array.isArray(groupBooking.reservations)
+    ? groupBooking.reservations.reduce((s, r) => s + resolveReservationPayableAmount(r), 0)
+    : 0;
+  const resolvedGroupPayable =
+    groupPayableFromHeader > 0 || (groupBooking.originalAmount ?? 0) > 0
+      ? groupPayableFromHeader
+      : childPayableSum;
+
   return {
     ...groupBooking,
     isGroupBooking: true,
-    customerPayableAmount: groupBooking.totalPrice,
+    customerPayableAmount: resolvedGroupPayable,
     stationSnapshot: { currency: 'IRR' },
   };
 };
@@ -341,6 +478,11 @@ const createFullWalletPayment = async ({
       currency,
       description: `Wallet payment collection for reservation ${reservationId}`,
     });
+
+    await redeemDiscountsForPaidTarget(
+      tx,
+      isGroup ? { groupBookingId: reservationId } : { reservationId }
+    );
 
     return { payment, reservation: updatedReservation };
   });
@@ -636,6 +778,8 @@ const handleSuccessfulPayment = async (tx: Tx, paymentId: string, refId?: string
         description: `Payment collection for group booking ${payment.groupBookingId}`,
       });
 
+      await redeemDiscountsForPaidTarget(tx, { groupBookingId: payment.groupBookingId });
+
       return updatedPayment;
     }
   }
@@ -731,6 +875,8 @@ const handleSuccessfulPayment = async (tx: Tx, paymentId: string, refId?: string
     currency: payment.currency,
     description: `Payment collection for reservation ${payment.reservationId}`,
   });
+
+  await redeemDiscountsForPaidTarget(tx, { reservationId: payment.reservationId! });
 
   return updatedPayment;
 };
@@ -863,18 +1009,52 @@ const handleFailedPayment = async (
     });
   }
 
-  if (payment.reservationId) {
-    await discountsStation.releaseDiscountForReservation(
-      payment.reservationId,
-      failureReason || 'Payment failed or canceled',
-      tx
+  if (
+    shouldCancelReservation &&
+    payment.reservationId &&
+    typeof discountsStation?.releaseDiscountForReservation === 'function'
+  ) {
+    await Promise.resolve(
+      discountsStation.releaseDiscountForReservation(
+        payment.reservationId,
+        failureReason || 'Payment failed or canceled',
+        tx
+      )
     ).catch(() => {});
   }
-  if (payment.bookingHoldId) {
-    await discountsStation.releaseDiscountForBookingHold(
-      payment.bookingHoldId,
-      failureReason || 'Payment failed or canceled',
-      tx
+  if (
+    shouldCancelReservation &&
+    payment.groupBookingId &&
+    typeof tx.reservation?.findMany === 'function' &&
+    typeof discountsStation?.releaseDiscountForReservation === 'function'
+  ) {
+    const childReservations =
+      (await Promise.resolve(
+        tx.reservation.findMany({
+          where: { groupBookingId: payment.groupBookingId },
+          select: { id: true },
+        })
+      ).catch(() => [])) || [];
+    for (const child of childReservations) {
+      await Promise.resolve(
+        discountsStation.releaseDiscountForReservation(
+          child.id,
+          failureReason || 'Group payment failed or canceled',
+          tx
+        )
+      ).catch(() => {});
+    }
+  }
+  if (
+    payment.bookingHoldId &&
+    typeof discountsStation?.releaseDiscountForBookingHold === 'function'
+  ) {
+    await Promise.resolve(
+      discountsStation.releaseDiscountForBookingHold(
+        payment.bookingHoldId,
+        failureReason || 'Payment failed or canceled',
+        tx
+      )
     ).catch(() => {});
   }
 

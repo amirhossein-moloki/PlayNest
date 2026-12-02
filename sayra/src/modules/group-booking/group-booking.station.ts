@@ -1,5 +1,6 @@
 import { addMinutes, isBefore } from 'date-fns';
 import {
+  DiscountFundingSource,
   ReservationStatus,
   ReservationPaymentState,
   ReservationSource,
@@ -85,6 +86,10 @@ export const GroupBookingStation = {
     customer: { fullName: string; phone: string; email?: string };
     note?: string;
     source?: ReservationSource;
+    voucherCode?: string | null;
+    selectedDiscountId?: string | null;
+    selectedType?: 'CAMPAIGN' | 'DIRECT_DISCOUNT' | 'NONE';
+    campaignId?: string | null;
     useWallet?: boolean;
     provider?: string;
     actor?: { id: string; role?: UserRole; actorType?: SessionActorType };
@@ -215,45 +220,129 @@ export const GroupBookingStation = {
         });
       }
 
-      // 5. Calculate pricing and discounts per item
-      let aggregatePrice = 0;
-      let aggregateDiscount = 0;
-      const preparedItems = [];
-
-      for (const item of items) {
-        const station = stationMap.get(item.stationId)!;
-        const itemBasePrice = calculateBasePrice(totalHours, station.hourlyPrice);
-
-        const { applicableDiscount, discountAmount } = await discountsStation.calculateApplicableDiscount(
-          gamingCenterId,
-          station.id,
-          itemBasePrice,
-          startTime,
-          tx
-        );
-
-        const itemFinalPrice = Math.max(0, itemBasePrice - discountAmount);
-        aggregatePrice += itemFinalPrice;
-        aggregateDiscount += discountAmount;
-
-        preparedItems.push({
-          stationId: station.id,
-          staffId: item.staffId,
-          price: itemFinalPrice,
-          discountAmount,
-          discountId: applicableDiscount?.id,
-          stationSnapshot: {
-            name: station.name,
-            hourlyPrice: station.hourlyPrice,
-            stationType: station.stationType,
-          },
-        });
-      }
-
-      // 6. Customer profile
+      // 5. Customer profile BEFORE pricing so campaign audience/per-user checks see customerAccountId
       const { customerAccount, customerProfile } = await findOrCreateCustomerProfile(tx, gamingCenterId, customer);
 
       await ReservationRepo.assertActiveReservationLimitNotExceeded(customerAccount.id, tx);
+
+      // 6. Calculate pricing and authoritative group discounts
+      const itemBaseInputs = items.map((item) => {
+        const station = stationMap.get(item.stationId)!;
+        return {
+          station,
+          staffId: item.staffId,
+          grossAmount: calculateBasePrice(totalHours, station.hourlyPrice),
+        };
+      });
+
+      const effectiveSource = source || ReservationSource.WALK_IN;
+      const groupAllocation =
+        typeof discountsStation?.calculateGroupDiscountAllocation === 'function'
+          ? await discountsStation.calculateGroupDiscountAllocation(
+              {
+                gamingCenterId,
+                items: itemBaseInputs.map((i) => ({
+                  stationId: i.station.id,
+                  stationType: i.station.stationType,
+                  grossAmount: i.grossAmount,
+                })),
+                startTime,
+                customerAccountId: customerAccount.id,
+                source: effectiveSource,
+                discountSelection: {
+                  voucherCode: input.voucherCode,
+                  selectedDiscountId: input.selectedDiscountId,
+                  selectedType: input.selectedType,
+                  campaignId: input.campaignId,
+                },
+              },
+              tx
+            )
+          : undefined;
+
+      let aggregatePrice = 0;
+      let aggregateOriginalAmount = 0;
+      let aggregateDiscount = 0;
+      let aggregatePlatformFunded = 0;
+      let aggregateMerchantPayout = 0;
+      let groupFundingSource: DiscountFundingSource | null = null;
+      let groupCampaignId: string | null = null;
+      let groupVoucherCode: string | null = null;
+      const preparedItems = [];
+
+      if (groupAllocation && Array.isArray(groupAllocation.items)) {
+        aggregatePrice = groupAllocation.customerPayableAmount;
+        aggregateOriginalAmount = groupAllocation.originalAmount;
+        aggregateDiscount = groupAllocation.discountAmount;
+        aggregatePlatformFunded = groupAllocation.platformFundedDiscount;
+        aggregateMerchantPayout = groupAllocation.merchantPayoutAmount;
+        groupFundingSource = groupAllocation.discountFundingSource;
+        groupCampaignId = groupAllocation.campaignId;
+        groupVoucherCode = groupAllocation.voucherCode;
+
+        for (let idx = 0; idx < itemBaseInputs.length; idx++) {
+          const base = itemBaseInputs[idx];
+          const alloc = groupAllocation.items[idx];
+          preparedItems.push({
+            stationId: base.station.id,
+            staffId: base.staffId,
+            price: alloc.customerPayableAmount,
+            originalAmount: alloc.originalAmount,
+            discountAmount: alloc.discountAmount,
+            platformFundedDiscount: alloc.platformFundedDiscount,
+            merchantPayoutAmount: alloc.merchantPayoutAmount,
+            discountFundingSource: alloc.discountFundingSource,
+            campaignId: alloc.campaignId,
+            discountId: alloc.discountId ?? undefined,
+            voucherCode: alloc.voucherCode,
+            stationSnapshot: {
+              name: base.station.name,
+              hourlyPrice: base.station.hourlyPrice,
+              stationType: base.station.stationType,
+            },
+          });
+        }
+      } else {
+        for (const base of itemBaseInputs) {
+          const { applicableDiscount, discountAmount } = await discountsStation.calculateApplicableDiscount(
+            gamingCenterId,
+            base.station.id,
+            base.grossAmount,
+            startTime,
+            tx
+          );
+
+          const itemFinalPrice = Math.max(0, base.grossAmount - discountAmount);
+          const itemFundingSource =
+            applicableDiscount && discountAmount > 0 ? DiscountFundingSource.MERCHANT_FUNDED : null;
+          aggregatePrice += itemFinalPrice;
+          aggregateOriginalAmount += base.grossAmount;
+          aggregateDiscount += discountAmount;
+          aggregateMerchantPayout += itemFinalPrice;
+          if (!groupFundingSource && itemFundingSource) {
+            groupFundingSource = itemFundingSource;
+          }
+
+          preparedItems.push({
+            stationId: base.station.id,
+            staffId: base.staffId,
+            price: itemFinalPrice,
+            originalAmount: base.grossAmount,
+            discountAmount,
+            platformFundedDiscount: 0,
+            merchantPayoutAmount: itemFinalPrice,
+            discountFundingSource: itemFundingSource,
+            campaignId: null,
+            discountId: applicableDiscount?.id,
+            voucherCode: null,
+            stationSnapshot: {
+              name: base.station.name,
+              hourlyPrice: base.station.hourlyPrice,
+              stationType: base.station.stationType,
+            },
+          });
+        }
+      }
 
       const isPayable = aggregatePrice > 0;
       if (wantsWallet) {
@@ -284,16 +373,44 @@ export const GroupBookingStation = {
           endTime,
           totalHours,
           totalPrice: aggregatePrice,
+          originalAmount: aggregateOriginalAmount,
+          customerPayableAmount: aggregatePrice,
           discountAmount: aggregateDiscount,
+          platformFundedDiscount: aggregatePlatformFunded,
+          merchantPayoutAmount: aggregateMerchantPayout,
+          discountFundingSource: groupFundingSource,
+          campaignId: groupCampaignId,
+          voucherCode: groupVoucherCode,
           status: ReservationStatus.CONFIRMED,
           paymentState: initialPaymentState,
-          source: source || ReservationSource.WALK_IN,
+          source: effectiveSource,
           note,
           expiresAt,
           items: preparedItems,
         },
         tx
       );
+
+      if (
+        groupCampaignId &&
+        aggregateDiscount > 0 &&
+        createdGroupBooking?.reservations?.[0] &&
+        typeof discountsStation?.consumeCampaignDiscount === 'function'
+      ) {
+        await discountsStation.consumeCampaignDiscount(
+          groupCampaignId,
+          createdGroupBooking.reservations[0].id,
+          customerAccount.id,
+          aggregateDiscount,
+          groupFundingSource || DiscountFundingSource.MERCHANT_FUNDED,
+          tx,
+          {
+            originalPrice: aggregateOriginalAmount,
+            finalPrice: aggregatePrice,
+            voucherCode: groupVoucherCode,
+          }
+        );
+      }
 
       const payment: Payment | null = null;
 
@@ -352,6 +469,10 @@ export const GroupBookingStation = {
     items: Array<{ stationId: string; staffId?: string }>;
     customer: { fullName: string; phone: string; email?: string };
     note?: string;
+    voucherCode?: string | null;
+    selectedDiscountId?: string | null;
+    selectedType?: 'CAMPAIGN' | 'DIRECT_DISCOUNT' | 'NONE';
+    campaignId?: string | null;
     useWallet?: boolean;
     provider?: string;
     actor?: RequestActor;
@@ -498,43 +619,130 @@ export const GroupBookingStation = {
         });
       }
 
-      let aggregatePrice = 0;
-      let aggregateDiscount = 0;
-      const preparedItems = [];
-
-      for (const item of items) {
-        const station = stationMap.get(item.stationId)!;
-        const itemBasePrice = calculateBasePrice(totalHours, station.hourlyPrice);
-
-        const { applicableDiscount, discountAmount } = await discountsStation.calculateApplicableDiscount(
-          gamingCenter.id,
-          station.id,
-          itemBasePrice,
-          startTime,
-          tx
-        );
-
-        const itemFinalPrice = Math.max(0, itemBasePrice - discountAmount);
-        aggregatePrice += itemFinalPrice;
-        aggregateDiscount += discountAmount;
-
-        preparedItems.push({
-          stationId: station.id,
-          staffId: item.staffId,
-          price: itemFinalPrice,
-          discountAmount,
-          discountId: applicableDiscount?.id,
-          stationSnapshot: {
-            name: station.name,
-            hourlyPrice: station.hourlyPrice,
-            stationType: station.stationType,
-          },
-        });
-      }
-
       const { customerAccount, customerProfile } = await findOrCreateCustomerProfile(tx, gamingCenter.id, customer);
 
       await ReservationRepo.assertActiveReservationLimitNotExceeded(customerAccount.id, tx);
+
+      const itemBaseInputs = items.map((item) => {
+        const station = stationMap.get(item.stationId)!;
+        return {
+          station,
+          staffId: item.staffId,
+          grossAmount: calculateBasePrice(totalHours, station.hourlyPrice),
+        };
+      });
+
+      const groupAllocation =
+        typeof discountsStation?.calculateGroupDiscountAllocation === 'function'
+          ? await discountsStation.calculateGroupDiscountAllocation(
+              {
+                gamingCenterId: gamingCenter.id,
+                items: itemBaseInputs.map((i) => ({
+                  stationId: i.station.id,
+                  stationType: i.station.stationType,
+                  grossAmount: i.grossAmount,
+                })),
+                startTime,
+                customerAccountId: customerAccount.id,
+                source: ReservationSource.ONLINE,
+                discountSelection: {
+                  voucherCode: input.voucherCode,
+                  selectedDiscountId: input.selectedDiscountId,
+                  selectedType: input.selectedType,
+                  campaignId: input.campaignId,
+                },
+              },
+              tx
+            )
+          : undefined;
+
+      let aggregatePrice = 0;
+      let aggregateOriginalAmount = 0;
+      let aggregateDiscount = 0;
+      let aggregatePlatformFunded = 0;
+      let aggregateMerchantPayout = 0;
+      let groupFundingSource: DiscountFundingSource | null = null;
+      let groupCampaignId: string | null = null;
+      let groupVoucherCode: string | null = null;
+      let eligibleGrossAmount = 0;
+      let primaryEligibleStationId: string | null = null;
+      const preparedItems = [];
+
+      if (groupAllocation && Array.isArray(groupAllocation.items)) {
+        aggregatePrice = groupAllocation.customerPayableAmount;
+        aggregateOriginalAmount = groupAllocation.originalAmount;
+        aggregateDiscount = groupAllocation.discountAmount;
+        aggregatePlatformFunded = groupAllocation.platformFundedDiscount;
+        aggregateMerchantPayout = groupAllocation.merchantPayoutAmount;
+        groupFundingSource = groupAllocation.discountFundingSource;
+        groupCampaignId = groupAllocation.campaignId;
+        groupVoucherCode = groupAllocation.voucherCode;
+        eligibleGrossAmount = groupAllocation.eligibleGrossAmount;
+        primaryEligibleStationId = groupAllocation.primaryEligibleStationId;
+
+        for (let idx = 0; idx < itemBaseInputs.length; idx++) {
+          const base = itemBaseInputs[idx];
+          const alloc = groupAllocation.items[idx];
+          preparedItems.push({
+            stationId: base.station.id,
+            staffId: base.staffId,
+            price: alloc.customerPayableAmount,
+            originalAmount: alloc.originalAmount,
+            discountAmount: alloc.discountAmount,
+            platformFundedDiscount: alloc.platformFundedDiscount,
+            merchantPayoutAmount: alloc.merchantPayoutAmount,
+            discountFundingSource: alloc.discountFundingSource,
+            campaignId: alloc.campaignId,
+            discountId: alloc.discountId ?? undefined,
+            voucherCode: alloc.voucherCode,
+            stationSnapshot: {
+              name: base.station.name,
+              hourlyPrice: base.station.hourlyPrice,
+              stationType: base.station.stationType,
+            },
+          });
+        }
+      } else {
+        for (const base of itemBaseInputs) {
+          const { applicableDiscount, discountAmount } = await discountsStation.calculateApplicableDiscount(
+            gamingCenter.id,
+            base.station.id,
+            base.grossAmount,
+            startTime,
+            tx
+          );
+
+          const itemFinalPrice = Math.max(0, base.grossAmount - discountAmount);
+          const itemFundingSource =
+            applicableDiscount && discountAmount > 0 ? DiscountFundingSource.MERCHANT_FUNDED : null;
+          aggregatePrice += itemFinalPrice;
+          aggregateOriginalAmount += base.grossAmount;
+          aggregateDiscount += discountAmount;
+          aggregateMerchantPayout += itemFinalPrice;
+          if (!groupFundingSource && itemFundingSource) {
+            groupFundingSource = itemFundingSource;
+          }
+
+          preparedItems.push({
+            stationId: base.station.id,
+            staffId: base.staffId,
+            price: itemFinalPrice,
+            originalAmount: base.grossAmount,
+            discountAmount,
+            platformFundedDiscount: 0,
+            merchantPayoutAmount: itemFinalPrice,
+            discountFundingSource: itemFundingSource,
+            campaignId: null,
+            discountId: applicableDiscount?.id,
+            voucherCode: null,
+            stationSnapshot: {
+              name: base.station.name,
+              hourlyPrice: base.station.hourlyPrice,
+              stationType: base.station.stationType,
+            },
+          });
+        }
+      }
 
       const isPayable = aggregatePrice > 0;
       const roundedPayable = Math.round(aggregatePrice);
@@ -606,7 +814,14 @@ export const GroupBookingStation = {
           endTime,
           totalHours,
           totalPrice: aggregatePrice,
+          originalAmount: aggregateOriginalAmount,
+          customerPayableAmount: aggregatePrice,
           discountAmount: aggregateDiscount,
+          platformFundedDiscount: aggregatePlatformFunded,
+          merchantPayoutAmount: aggregateMerchantPayout,
+          discountFundingSource: groupFundingSource,
+          campaignId: groupCampaignId,
+          voucherCode: groupVoucherCode,
           status,
           paymentState: initialPaymentState,
           source: ReservationSource.ONLINE,
@@ -617,6 +832,44 @@ export const GroupBookingStation = {
         },
         tx
       );
+
+      if (groupCampaignId && aggregateDiscount > 0 && createdGroupBooking?.reservations?.[0]) {
+        const primaryReservationId = createdGroupBooking.reservations[0].id;
+        if (isWalletPayment || initialPaymentState === ReservationPaymentState.PAID) {
+          if (typeof discountsStation?.consumeCampaignDiscount === 'function') {
+            await discountsStation.consumeCampaignDiscount(
+              groupCampaignId,
+              primaryReservationId,
+              customerAccount.id,
+              aggregateDiscount,
+              groupFundingSource || DiscountFundingSource.MERCHANT_FUNDED,
+              tx,
+              {
+                originalPrice: aggregateOriginalAmount,
+                finalPrice: aggregatePrice,
+                voucherCode: groupVoucherCode,
+              }
+            );
+          }
+        } else if (typeof discountsStation?.reserveDiscount === 'function') {
+          await discountsStation.reserveDiscount(
+            gamingCenter.id,
+            {
+              stationId: primaryEligibleStationId || items[0].stationId,
+              basePrice: eligibleGrossAmount > 0 ? eligibleGrossAmount : aggregateOriginalAmount,
+              startTime: startTime.toISOString(),
+              customerAccountId: customerAccount.id,
+              selectedDiscountId: groupCampaignId,
+              selectedType: 'CAMPAIGN',
+              code: groupVoucherCode,
+              reservationId: primaryReservationId,
+              ttlMinutes: Math.min(30, Math.max(15, effectiveTimeout)),
+            },
+            undefined,
+            tx
+          );
+        }
+      }
 
       let payment: Payment | null = null;
       if (isWalletPayment && createdGroupBooking) {

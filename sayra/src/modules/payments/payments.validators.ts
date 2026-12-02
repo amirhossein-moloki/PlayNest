@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LedgerEntryType } from '@prisma/client';
 import { idSchema } from '../../common/validators/common.validators';
 
 export const InitPaymentValidators = z.object({
@@ -78,7 +79,7 @@ export const GetLedgerValidators = z.object({
   query: z.object({
     page: z.string().optional(),
     limit: z.string().optional(),
-    entryType: z.enum(['PAYMENT_COLLECTION', 'REFUND_DISBURSEMENT', 'COMPENSATING_ADJUSTMENT']).optional(),
+    entryType: z.nativeEnum(LedgerEntryType).optional(),
     paymentId: z.string().optional(),
     refundId: z.string().optional(),
   }).optional(),

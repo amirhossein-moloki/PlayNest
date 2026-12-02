@@ -12,23 +12,68 @@ const extraControllerSelectionSchema = z.object({
   quantity: z.number().int().positive('Extra controller quantity must be at least 1').max(100),
 });
 
+const discountTypeSelectionEnum = z.enum(['CAMPAIGN', 'DIRECT_DISCOUNT', 'NONE']);
+
+function validateDiscountSelectionFields(
+  data: {
+    voucherCode?: string | null;
+    selectedDiscountId?: string | null;
+    selectedType?: 'CAMPAIGN' | 'DIRECT_DISCOUNT' | 'NONE';
+    campaignId?: string | null;
+  },
+  ctx: z.RefinementCtx
+) {
+  const code = data.voucherCode?.trim() || null;
+  const selectedId = data.selectedDiscountId?.trim() || null;
+  const campaignId = data.campaignId?.trim() || null;
+
+  if (campaignId && selectedId && campaignId !== selectedId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'campaignId and selectedDiscountId cannot refer to different discounts.',
+      path: ['campaignId'],
+    });
+  }
+
+  if (data.selectedType === 'NONE' && (code || selectedId || campaignId)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Cannot provide voucherCode, selectedDiscountId, or campaignId when selectedType is NONE.',
+      path: ['selectedType'],
+    });
+  }
+
+  if (data.selectedType === 'DIRECT_DISCOUNT' && (code || campaignId)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Cannot combine DIRECT_DISCOUNT with voucherCode or campaignId.',
+      path: ['selectedType'],
+    });
+  }
+}
+
 export const createReservationSchema = z.object({
-  body: z.object({
-    stationId: idSchema(CUID_MESSAGE),
-    staffId: idSchema(CUID_MESSAGE),
-    startTime: z.string().datetime(),
-    durationHours: z.number().int().positive().max(24).optional(),
-    customer: z.object({
-      fullName: z.string().min(2),
-      phone: z.string().min(10), // E.164 normalization will be handled in the station
-      email: z.string().email().optional(),
-    }),
-    note: z.string().max(500).optional(),
-    voucherCode: z.string().trim().optional(),
-    extraControllers: z.array(extraControllerSelectionSchema).optional(),
-    useWallet: z.boolean().optional(),
-    provider: z.string().optional(),
-  }),
+  body: z
+    .object({
+      stationId: idSchema(CUID_MESSAGE),
+      staffId: idSchema(CUID_MESSAGE),
+      startTime: z.string().datetime(),
+      durationHours: z.number().int().positive().max(24).optional(),
+      customer: z.object({
+        fullName: z.string().min(2),
+        phone: z.string().min(10), // E.164 normalization will be handled in the station
+        email: z.string().email().optional(),
+      }),
+      note: z.string().max(500).optional(),
+      voucherCode: z.string().trim().optional().nullable(),
+      selectedDiscountId: z.string().trim().min(1).max(100).optional().nullable(),
+      selectedType: discountTypeSelectionEnum.optional(),
+      campaignId: z.string().trim().min(1).max(100).optional().nullable(),
+      extraControllers: z.array(extraControllerSelectionSchema).optional(),
+      useWallet: z.boolean().optional(),
+      provider: z.string().optional(),
+    })
+    .superRefine(validateDiscountSelectionFields),
 });
 
 export const updateReservationSchema = z.object({
@@ -138,22 +183,27 @@ export const createPublicReservationSchema = z.object({
   params: z.object({
     gamingCenterSlug: z.string(),
   }),
-  body: z.object({
-    stationId: idSchema(CUID_MESSAGE),
-    staffId: idSchema(CUID_MESSAGE).optional(),
-    startTime: z.string().datetime(),
-    durationHours: z.number().int().positive().max(24).optional(),
-    customer: z.object({
-      fullName: z.string().min(2),
-      phone: z.string().min(10), // E.164 normalization will be handled in the station
-      email: z.string().email().optional(),
-    }),
-    note: z.string().max(500).optional(),
-    voucherCode: z.string().trim().optional(),
-    extraControllers: z.array(extraControllerSelectionSchema).optional(),
-    useWallet: z.boolean().optional(),
-    provider: z.string().optional(),
-  }),
+  body: z
+    .object({
+      stationId: idSchema(CUID_MESSAGE),
+      staffId: idSchema(CUID_MESSAGE).optional(),
+      startTime: z.string().datetime(),
+      durationHours: z.number().int().positive().max(24).optional(),
+      customer: z.object({
+        fullName: z.string().min(2),
+        phone: z.string().min(10), // E.164 normalization will be handled in the station
+        email: z.string().email().optional(),
+      }),
+      note: z.string().max(500).optional(),
+      voucherCode: z.string().trim().optional().nullable(),
+      selectedDiscountId: z.string().trim().min(1).max(100).optional().nullable(),
+      selectedType: discountTypeSelectionEnum.optional(),
+      campaignId: z.string().trim().min(1).max(100).optional().nullable(),
+      extraControllers: z.array(extraControllerSelectionSchema).optional(),
+      useWallet: z.boolean().optional(),
+      provider: z.string().optional(),
+    })
+    .superRefine(validateDiscountSelectionFields),
 });
 
 

@@ -1,6 +1,7 @@
 import { Prisma, PaymentStatus, WalletTransactionType, ReservationPaymentState } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { getAvailableWalletBalance } from './wallet-access.guard';
+import { resolveReservationPayableAmount } from '../payments/payment-calculation';
 
 export const WalletRepo = {
   async updateBalance(customerAccountId: string, amount: number, tx?: Prisma.TransactionClient) {
@@ -52,6 +53,8 @@ export const WalletRepo = {
       where: { id: reservationId },
       select: {
         groupBookingId: true,
+        originalAmount: true,
+        discountAmount: true,
         customerPayableAmount: true,
         totalPrice: true,
       },
@@ -69,11 +72,11 @@ export const WalletRepo = {
     if (groupPayments.length === 0) return 0;
 
     const totalGroupPaid = groupPayments.reduce((acc, p) => acc + p.amount, 0);
-    const reservationShare =
-      reservation.customerPayableAmount > 0
-        ? reservation.customerPayableAmount
-        : reservation.totalPrice;
+    const reservationShare = resolveReservationPayableAmount(reservation);
 
+    if ((reservation.originalAmount ?? 0) > 0 && reservationShare === 0) {
+      return 0;
+    }
     return reservationShare > 0 ? Math.min(totalGroupPaid, reservationShare) : totalGroupPaid;
   },
 

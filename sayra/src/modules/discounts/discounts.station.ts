@@ -2,12 +2,14 @@
 import {
   Discount,
   DiscountCampaign,
+  DiscountCodeType,
   DiscountFundingSource,
   DiscountTargetType,
   DiscountValueType,
   DiscountUsageStatus,
   DiscountUsage,
   Prisma,
+  ReservationSource,
   SessionActorType,
 } from '@prisma/client';
 import httpStatus from 'http-status';
@@ -209,6 +211,141 @@ function isWithinCampaignSchedule(
   return { ok: true };
 }
 
+export const isPlatformFundedDiscountSource = (
+  source?: DiscountFundingSource | null
+): boolean =>
+  source === DiscountFundingSource.PLATFORM ||
+  source === DiscountFundingSource.CAMPAIGN_BUDGET;
+
+export interface NormalizedDiscountSelection {
+  selectedDiscountId: string | null;
+  selectedType?: 'CAMPAIGN' | 'DIRECT_DISCOUNT' | 'NONE';
+  code: string | null;
+}
+
+export function normalizeDiscountSelectionInput(input: {
+  selectedDiscountId?: string | null;
+  selectedType?: 'CAMPAIGN' | 'DIRECT_DISCOUNT' | 'NONE';
+  campaignId?: string | null;
+  code?: string | null;
+  voucherCode?: string | null;
+}): NormalizedDiscountSelection {
+  const trimmedCode = (input.code ?? input.voucherCode)?.trim() || null;
+  const campaignId = input.campaignId?.trim() || null;
+  const selectedId = input.selectedDiscountId?.trim() || null;
+
+  if (campaignId && selectedId && campaignId !== selectedId) {
+    throw new AppError(
+      'امکان ارسال هم‌زمان دو شناسه تخفیف متفاوت وجود ندارد.',
+      httpStatus.BAD_REQUEST,
+      { code: 'DUPLICATE_DISCOUNT_SELECTION' }
+    );
+  }
+
+  const effectiveId = selectedId ?? campaignId ?? null;
+  const effectiveType =
+    input.selectedType ?? (campaignId && !selectedId ? 'CAMPAIGN' : undefined);
+
+  if (effectiveType === 'NONE' && (effectiveId || trimmedCode)) {
+    throw new AppError(
+      'با انتخاب گزینه عدم استفاده از تخفیف، امکان ارسال کد یا شناسه تخفیف وجود ندارد.',
+      httpStatus.BAD_REQUEST,
+      { code: 'INVALID_DISCOUNT_SELECTION' }
+    );
+  }
+
+  if (effectiveType === 'DIRECT_DISCOUNT' && (trimmedCode || campaignId)) {
+    throw new AppError(
+      'امکان استفاده هم‌زمان از تخفیف مستقیم و کد تخفیف یا کمپین وجود ندارد.',
+      httpStatus.BAD_REQUEST,
+      { code: 'DUPLICATE_DISCOUNT_SELECTION' }
+    );
+  }
+
+  return {
+    selectedDiscountId: effectiveId,
+    selectedType: effectiveType,
+    code: trimmedCode,
+  };
+}
+
+const resolveAuthoritativeBasePrice = async (
+  gamingCenterId: string,
+  stationId: string | undefined,
+  input: {
+    basePrice?: number;
+    durationHours?: number;
+    durationMinutes?: number;
+  },
+  tx?: Prisma.TransactionClient
+): Promise<number> => {
+  const hasExplicitDuration =
+    (typeof input.durationHours === 'number' && input.durationHours > 0) ||
+    (typeof input.durationMinutes === 'number' && input.durationMinutes > 0);
+
+  if (hasExplicitDuration && stationId) {
+    const station = await ReservationRepo.findStation(stationId, gamingCenterId, undefined, tx);
+    if (!station) {
+      throw new AppError('دستگاه مورد نظر یافت نشد.', httpStatus.NOT_FOUND, {
+        code: 'STATION_NOT_FOUND',
+      });
+    }
+    const durationHours =
+      input.durationHours ??
+      (input.durationMinutes ? input.durationMinutes / 60 : station.defaultDurationHours || 1);
+    return calculateBasePrice(durationHours, station.hourlyPrice);
+  }
+
+  if (typeof input.basePrice === 'number' && input.basePrice >= 0) {
+    return input.basePrice;
+  }
+
+  if (stationId) {
+    const station = await ReservationRepo.findStation(stationId, gamingCenterId, undefined, tx);
+    if (station) {
+      return calculateBasePrice(station.defaultDurationHours || 1, station.hourlyPrice);
+    }
+  }
+
+  return 0;
+};
+
+function allocateAmountProportionally(
+  weights: number[],
+  totalToAllocate: number
+): number[] {
+  const n = weights.length;
+  if (n === 0 || totalToAllocate <= 0) {
+    return new Array(n).fill(0);
+  }
+  const totalWeight = weights.reduce((s, w) => s + Math.max(0, w), 0);
+  if (totalWeight <= 0) {
+    return new Array(n).fill(0);
+  }
+
+  const target = Math.min(Math.round(totalToAllocate), Math.round(totalWeight));
+  const rawShares = weights.map((w) => (Math.max(0, w) / totalWeight) * target);
+  const allocations = rawShares.map((s, idx) =>
+    Math.min(Math.round(weights[idx]), Math.floor(s))
+  );
+  let remaining = target - allocations.reduce((s, a) => s + a, 0);
+
+  const remainders = rawShares
+    .map((s, idx) => ({ idx, rem: s - allocations[idx] }))
+    .sort((a, b) => b.rem - a.rem);
+
+  for (const { idx } of remainders) {
+    if (remaining <= 0) break;
+    const cap = Math.round(weights[idx]);
+    if (allocations[idx] < cap) {
+      allocations[idx] += 1;
+      remaining -= 1;
+    }
+  }
+
+  return allocations;
+}
+
 export const validateCampaignForReservation = async (
   campaign: DiscountCampaign,
   stationId: string,
@@ -216,7 +353,8 @@ export const validateCampaignForReservation = async (
   customerAccountId?: string,
   atTime: Date = new Date(),
   tx?: Prisma.TransactionClient,
-  gamingCenterId?: string
+  gamingCenterId?: string,
+  excludeReservationId?: string
 ): Promise<{ discountAmount: number; isValid: boolean; reason?: string }> => {
   if (campaign.deletedAt) {
     return { discountAmount: 0, isValid: false, reason: 'Campaign has been deleted.' };
@@ -228,6 +366,19 @@ export const validateCampaignForReservation = async (
 
   if (campaign.status === 'EXPIRED' || atTime < campaign.startAt || atTime > campaign.endAt) {
     return { discountAmount: 0, isValid: false, reason: 'Campaign is expired or not yet started.' };
+  }
+
+  if (campaign.gamingCenterId && gamingCenterId && campaign.gamingCenterId !== gamingCenterId) {
+    return { discountAmount: 0, isValid: false, reason: 'Campaign is not applicable to this gaming center.' };
+  }
+
+  if (
+    campaign.targetType === DiscountTargetType.GAMING_CENTER &&
+    campaign.targetId &&
+    gamingCenterId &&
+    campaign.targetId !== gamingCenterId
+  ) {
+    return { discountAmount: 0, isValid: false, reason: 'Campaign is not applicable to this gaming center.' };
   }
 
   const scheduleCheck = isWithinCampaignSchedule(campaign, atTime);
@@ -269,7 +420,14 @@ export const validateCampaignForReservation = async (
   }
 
   // Check Target Audience
-  if (customerAccountId) {
+  if (
+    campaign.targetAudience === 'SPECIFIC_USERS' ||
+    campaign.targetAudience === 'NEW_USERS' ||
+    campaign.targetAudience === 'LOYAL_USERS'
+  ) {
+    if (!customerAccountId) {
+      return { discountAmount: 0, isValid: false, reason: 'Customer account is required for this campaign.' };
+    }
     const db = tx ?? prisma;
     if (campaign.targetAudience === 'SPECIFIC_USERS') {
       if (campaign.specificUserIds.length > 0 && !campaign.specificUserIds.includes(customerAccountId)) {
@@ -277,7 +435,11 @@ export const validateCampaignForReservation = async (
       }
     } else if (campaign.targetAudience === 'NEW_USERS') {
       const priorReservations = await db.reservation.count({
-        where: { customerAccountId, status: { not: 'CANCELED' } },
+        where: {
+          customerAccountId,
+          status: { not: 'CANCELED' },
+          ...(excludeReservationId ? { id: { not: excludeReservationId } } : {}),
+        },
       });
       if (priorReservations > 0) {
         return { discountAmount: 0, isValid: false, reason: 'Campaign is only available for new users.' };
@@ -285,7 +447,11 @@ export const validateCampaignForReservation = async (
     } else if (campaign.targetAudience === 'LOYAL_USERS') {
       const minCompleted = campaign.minCompletedReservations ?? 1;
       const priorReservations = await db.reservation.count({
-        where: { customerAccountId, status: 'COMPLETED' },
+        where: {
+          customerAccountId,
+          status: 'COMPLETED',
+          ...(excludeReservationId ? { id: { not: excludeReservationId } } : {}),
+        },
       });
       if (priorReservations < minCompleted) {
         return { discountAmount: 0, isValid: false, reason: 'Campaign is only available for loyal users.' };
@@ -321,9 +487,15 @@ export const validateCampaignForReservation = async (
     }
   }
 
-  if (customerAccountId && campaign.maxUsagePerUser) {
-    const usageCount = await DiscountsRepo.countUserCampaignUsages(campaign.id, customerAccountId, tx);
-    if (usageCount >= campaign.maxUsagePerUser) {
+  const perUserLimit = campaign.perUserUsageLimit ?? campaign.maxUsagePerUser;
+  if (customerAccountId && perUserLimit) {
+    const usageCount = await DiscountsRepo.countUserCampaignUsages(
+      campaign.id,
+      customerAccountId,
+      tx,
+      excludeReservationId
+    );
+    if (usageCount >= perUserLimit) {
       return { discountAmount: 0, isValid: false, reason: 'User usage limit reached for this campaign.' };
     }
   }
@@ -366,12 +538,13 @@ export const selectBestDiscount = (
 export async function calculateFinancialBreakdown(
   gamingCenterId: string,
   basePrice: number,
-  discountAmount: number,
+  rawDiscountAmount: number,
   discountFundingSource: DiscountFundingSource | null | undefined,
   tx?: Prisma.TransactionClient,
   source = 'ONLINE'
 ) {
-  const originalAmount = basePrice;
+  const originalAmount = Math.max(0, basePrice);
+  const discountAmount = Math.min(originalAmount, Math.max(0, rawDiscountAmount));
   const effectivePolicy = await resolveEffectiveCommissionPolicy(gamingCenterId, tx);
   let platformCommission = 0;
   if (effectivePolicy && (!effectivePolicy.applyToOnlineOnly || source === 'ONLINE')) {
@@ -391,18 +564,16 @@ export async function calculateFinancialBreakdown(
     platformCommission
   );
 
-  const platformFundedDiscount =
-    discountFundingSource === DiscountFundingSource.PLATFORM ||
-    discountFundingSource === DiscountFundingSource.CAMPAIGN_BUDGET
-      ? discountAmount
-      : 0;
+  const platformFundedDiscount = isPlatformFundedDiscountSource(discountFundingSource)
+    ? discountAmount
+    : 0;
 
   const merchantFundedDiscount =
     discountFundingSource === DiscountFundingSource.MERCHANT_FUNDED
       ? discountAmount
       : 0;
 
-  const customerPayableAmount = Math.max(0, basePrice - discountAmount);
+  const customerPayableAmount = Math.max(0, originalAmount - discountAmount);
 
   return {
     originalAmount,
@@ -422,8 +593,10 @@ export interface AvailableDiscountItem {
   title: string;
   description: string | null;
   code: string | null;
+  codeType?: DiscountCodeType;
   discountType: DiscountValueType;
   value: number;
+  originalPrice?: number;
   discountAmount: number;
   finalPrice: number;
   fundingSource: DiscountFundingSource;
@@ -435,6 +608,34 @@ export interface AvailableDiscountItem {
   ineligibilityReason: string | null;
   isBest: boolean;
   badge: string | null;
+}
+
+export interface GroupDiscountAllocationResult {
+  originalAmount: number;
+  discountAmount: number;
+  customerPayableAmount: number;
+  platformFundedDiscount: number;
+  merchantPayoutAmount: number;
+  platformCommission: number;
+  discountFundingSource: DiscountFundingSource | null;
+  campaignId: string | null;
+  discountId: string | null;
+  voucherCode: string | null;
+  eligibleGrossAmount: number;
+  primaryEligibleStationId: string | null;
+  items: Array<{
+    stationId: string;
+    originalAmount: number;
+    discountAmount: number;
+    customerPayableAmount: number;
+    platformFundedDiscount: number;
+    merchantPayoutAmount: number;
+    platformCommission: number;
+    discountFundingSource: DiscountFundingSource | null;
+    campaignId: string | null;
+    discountId: string | null;
+    voucherCode: string | null;
+  }>;
 }
 
 export const discountsStation = {
@@ -686,22 +887,29 @@ export const discountsStation = {
 
     const campaign = await DiscountsRepo.createCampaign({
       gamingCenterId,
+      title: input.name,
       name: input.name,
       code: input.code,
       codeType: input.codeType ?? 'PROMO_CODE',
       description: input.description,
       targetType: input.targetType ?? 'GAMING_CENTER',
       targetId: input.targetId,
+      discountType: input.valueType,
       valueType: input.valueType,
+      discountValue: input.value,
       value: input.value,
       maxDiscountAmount: input.maxDiscountAmount,
+      minOrderAmount: input.minReservationAmount,
       minReservationAmount: input.minReservationAmount,
       fundingSource: resolvedFundingSource,
       totalBudget: input.totalBudget,
+      totalUsageLimit: input.maxUsageCount,
       maxUsageCount: input.maxUsageCount,
+      perUserUsageLimit: input.maxUsagePerUser ?? 1,
       maxUsagePerUser: input.maxUsagePerUser ?? 1,
       startAt: new Date(input.startAt),
       endAt: new Date(input.endAt),
+      status: (input.isActive ?? true) ? 'ACTIVE' : 'INACTIVE',
       isActive: input.isActive ?? true,
       createdByUserId,
     });
@@ -807,23 +1015,31 @@ export const discountsStation = {
       : DiscountFundingSource.MERCHANT_FUNDED;
 
     const updateData: Prisma.DiscountCampaignUncheckedUpdateInput = {
-      name: input.name,
+      ...(input.name !== undefined ? { title: input.name, name: input.name } : {}),
       code: input.code,
       codeType: input.codeType,
       description: input.description,
       targetType: input.targetType,
       targetId: input.targetId,
-      valueType: input.valueType,
-      value: input.value,
+      ...(input.valueType !== undefined ? { discountType: input.valueType, valueType: input.valueType } : {}),
+      ...(input.value !== undefined ? { discountValue: input.value, value: input.value } : {}),
       maxDiscountAmount: input.maxDiscountAmount,
-      minReservationAmount: input.minReservationAmount,
+      ...(input.minReservationAmount !== undefined
+        ? { minOrderAmount: input.minReservationAmount, minReservationAmount: input.minReservationAmount }
+        : {}),
       fundingSource: resolvedFundingSource,
       totalBudget: input.totalBudget,
-      maxUsageCount: input.maxUsageCount,
-      maxUsagePerUser: input.maxUsagePerUser,
+      ...(input.maxUsageCount !== undefined
+        ? { totalUsageLimit: input.maxUsageCount, maxUsageCount: input.maxUsageCount }
+        : {}),
+      ...(input.maxUsagePerUser !== undefined
+        ? { perUserUsageLimit: input.maxUsagePerUser, maxUsagePerUser: input.maxUsagePerUser }
+        : {}),
       startAt: input.startAt ? new Date(input.startAt) : undefined,
       endAt: input.endAt ? new Date(input.endAt) : undefined,
-      isActive: input.isActive,
+      ...(input.isActive !== undefined
+        ? { isActive: input.isActive, status: input.isActive ? 'ACTIVE' : 'INACTIVE' }
+        : {}),
     };
 
     const updated = await DiscountsRepo.updateCampaign(id, updateData);
@@ -846,18 +1062,31 @@ export const discountsStation = {
     gamingCenterId: string,
     code: string,
     stationId: string,
-    basePrice: number,
+    basePrice: number | undefined,
     customerAccountId?: string,
     atTime: Date = new Date(),
     forUpdate = false,
-    tx?: Prisma.TransactionClient
+    tx?: Prisma.TransactionClient,
+    durationOptions?: { durationHours?: number; durationMinutes?: number }
   ): Promise<{
     campaign: DiscountCampaign;
+    originalAmount: number;
     discountAmount: number;
     fundingSource: DiscountFundingSource;
     platformFundedDiscount: number;
     customerPayableAmount: number;
   }> {
+    const resolvedBasePrice = await resolveAuthoritativeBasePrice(
+      gamingCenterId,
+      stationId,
+      {
+        basePrice,
+        durationHours: durationOptions?.durationHours,
+        durationMinutes: durationOptions?.durationMinutes,
+      },
+      tx
+    );
+
     let campaign: DiscountCampaign | null = null;
     if (forUpdate && tx) {
       campaign = await DiscountsRepo.findCampaignByCodeForUpdate(code, gamingCenterId, tx);
@@ -872,7 +1101,7 @@ export const discountsStation = {
     const validation = await validateCampaignForReservation(
       campaign,
       stationId,
-      basePrice,
+      resolvedBasePrice,
       customerAccountId,
       atTime,
       tx,
@@ -885,16 +1114,16 @@ export const discountsStation = {
       });
     }
 
-    const discountAmount = validation.discountAmount;
+    const discountAmount = Math.min(resolvedBasePrice, validation.discountAmount);
     const fundingSource = campaign.fundingSource;
-    const platformFundedDiscount =
-      fundingSource === DiscountFundingSource.PLATFORM || fundingSource === DiscountFundingSource.CAMPAIGN_BUDGET
-        ? discountAmount
-        : 0;
-    const customerPayableAmount = Math.max(0, basePrice - discountAmount);
+    const platformFundedDiscount = isPlatformFundedDiscountSource(fundingSource)
+      ? discountAmount
+      : 0;
+    const customerPayableAmount = Math.max(0, resolvedBasePrice - discountAmount);
 
     return {
       campaign,
+      originalAmount: resolvedBasePrice,
       discountAmount,
       fundingSource,
       platformFundedDiscount,
@@ -908,17 +1137,19 @@ export const discountsStation = {
     customerAccountId: string,
     discountAmount: number,
     fundingSource: DiscountFundingSource,
-    tx: Prisma.TransactionClient
+    tx: Prisma.TransactionClient,
+    pricing?: { originalPrice?: number; finalPrice?: number; voucherCode?: string | null }
   ): Promise<void> {
     const campaign = await DiscountsRepo.lockCampaignForUpdate(campaignId, tx);
     if (!campaign) return;
 
-    // Check if there is already an existing RESERVED usage for this reservation or hold
+    // Check active (RESERVED or REDEEMED) usage; allow re-consuming if prior attempt was RELEASED
     const existingUsage = await tx.discountUsage.findFirst({
       where: {
         campaignId,
         customerAccountId,
         reservationId,
+        status: { in: [DiscountUsageStatus.RESERVED, DiscountUsageStatus.REDEEMED] },
       },
     });
 
@@ -933,6 +1164,20 @@ export const discountsStation = {
         });
       }
       return;
+    }
+
+    const now = new Date();
+    if (
+      campaign.deletedAt ||
+      campaign.isActive === false ||
+      campaign.status === 'INACTIVE' ||
+      campaign.status === 'EXPIRED' ||
+      (campaign.startAt && now < campaign.startAt) ||
+      (campaign.endAt && now > campaign.endAt)
+    ) {
+      throw new AppError('کمپین تخفیف منقضی شده یا غیرفعال است.', httpStatus.CONFLICT, {
+        code: 'CAMPAIGN_INACTIVE_OR_EXPIRED',
+      });
     }
 
     const totalLimit = campaign.totalUsageLimit ?? campaign.maxUsageCount;
@@ -951,9 +1196,15 @@ export const discountsStation = {
       }
     }
 
-    if (customerAccountId && campaign.maxUsagePerUser) {
-      const userCount = await DiscountsRepo.countUserCampaignUsages(campaignId, customerAccountId, tx);
-      if (userCount >= campaign.maxUsagePerUser) {
+    const perUserLimit = campaign.perUserUsageLimit ?? campaign.maxUsagePerUser;
+    if (customerAccountId && perUserLimit) {
+      const userCount = await DiscountsRepo.countUserCampaignUsages(
+        campaignId,
+        customerAccountId,
+        tx,
+        reservationId
+      );
+      if (userCount >= perUserLimit) {
         throw new AppError('سقف استفاده مجاز شما از این کمپین تکمیل شده است.', httpStatus.CONFLICT, {
           code: 'CAMPAIGN_USER_LIMIT_EXCEEDED',
         });
@@ -975,9 +1226,12 @@ export const discountsStation = {
         reservationId,
         customerAccountId,
         discountAmount,
+        originalPrice: pricing?.originalPrice ?? null,
+        finalPrice: pricing?.finalPrice ?? null,
+        voucherCode: pricing?.voucherCode ?? campaign.code ?? null,
         fundingSource,
         status: DiscountUsageStatus.REDEEMED,
-        redeemedAt: new Date(),
+        redeemedAt: now,
       },
       tx
     );
@@ -998,14 +1252,16 @@ export const discountsStation = {
       input.customerAccountId ||
       (actor?.actorType === SessionActorType.CUSTOMER ? actor.id : undefined);
 
-    let basePrice = input.basePrice ?? 0;
-    if (basePrice <= 0 && input.stationId) {
-      const station = await ReservationRepo.findStation(input.stationId, gamingCenterId, undefined, tx);
-      if (station) {
-        const durationHours = input.durationHours ?? (input.durationMinutes ? input.durationMinutes / 60 : 1);
-        basePrice = calculateBasePrice(durationHours, station.hourlyPrice);
-      }
-    }
+    const basePrice = await resolveAuthoritativeBasePrice(
+      gamingCenterId,
+      input.stationId,
+      {
+        basePrice: input.basePrice,
+        durationHours: input.durationHours,
+        durationMinutes: input.durationMinutes,
+      },
+      tx
+    );
 
     const [rawDirectDiscounts, rawCampaigns] = await Promise.all([
       DiscountsRepo.findActiveApplicableDiscounts(gamingCenterId, input.stationId, atTime, tx),
@@ -1042,6 +1298,7 @@ export const discountsStation = {
         code: null,
         discountType: d.valueType,
         value: d.value,
+        originalPrice: basePrice,
         discountAmount: amount,
         finalPrice: Math.max(0, basePrice - amount),
         fundingSource: DiscountFundingSource.MERCHANT_FUNDED,
@@ -1078,8 +1335,10 @@ export const discountsStation = {
         title: c.title || c.name,
         description: c.description || (c.code ? `کد تخفیف: ${c.code}` : 'کمپین تخفیف پلتفرم'),
         code: c.code || null,
+        codeType: c.codeType,
         discountType: effectiveType,
         value: effectiveVal,
+        originalPrice: basePrice,
         discountAmount: amount,
         finalPrice: Math.max(0, basePrice - amount),
         fundingSource: c.fundingSource,
@@ -1130,9 +1389,588 @@ export const discountsStation = {
     };
   },
 
+  async calculateBestAutomaticCampaign(
+    gamingCenterId: string,
+    stationId: string,
+    basePrice: number,
+    atTime: Date = new Date(),
+    customerAccountId?: string,
+    tx?: Prisma.TransactionClient,
+    excludeReservationId?: string
+  ): Promise<{
+    campaign: DiscountCampaign | null;
+    discountAmount: number;
+    fundingSource: DiscountFundingSource | null;
+    platformFundedDiscount: number;
+    voucherCode: string | null;
+  }> {
+    if (basePrice <= 0) {
+      return {
+        campaign: null,
+        discountAmount: 0,
+        fundingSource: null,
+        platformFundedDiscount: 0,
+        voucherCode: null,
+      };
+    }
+
+    const rawCampaigns = await DiscountsRepo.findActiveApplicableCampaigns(gamingCenterId, atTime, tx);
+    const campaigns = Array.isArray(rawCampaigns) ? rawCampaigns : [];
+    const automaticCampaigns = campaigns.filter((c) => c.codeType === DiscountCodeType.AUTOMATIC);
+
+    let bestCampaign: DiscountCampaign | null = null;
+    let bestAmount = 0;
+
+    for (const c of automaticCampaigns) {
+      const validation = await validateCampaignForReservation(
+        c,
+        stationId,
+        basePrice,
+        customerAccountId,
+        atTime,
+        tx,
+        gamingCenterId,
+        excludeReservationId
+      );
+      if (validation.isValid && validation.discountAmount > bestAmount) {
+        bestAmount = validation.discountAmount;
+        bestCampaign = c;
+      }
+    }
+
+    if (!bestCampaign || bestAmount <= 0) {
+      return {
+        campaign: null,
+        discountAmount: 0,
+        fundingSource: null,
+        platformFundedDiscount: 0,
+        voucherCode: null,
+      };
+    }
+
+    const fundingSource = bestCampaign.fundingSource;
+    const platformFundedDiscount = isPlatformFundedDiscountSource(fundingSource) ? bestAmount : 0;
+
+    return {
+      campaign: bestCampaign,
+      discountAmount: bestAmount,
+      fundingSource,
+      platformFundedDiscount,
+      voucherCode: bestCampaign.code || null,
+    };
+  },
+
+  async calculateGroupDiscountAllocation(
+    params: {
+      gamingCenterId: string;
+      items: Array<{ stationId: string; stationType?: string; grossAmount: number }>;
+      startTime: Date;
+      customerAccountId?: string;
+      source?: ReservationSource;
+      discountSelection?: {
+        voucherCode?: string | null;
+        selectedDiscountId?: string | null;
+        selectedType?: 'CAMPAIGN' | 'DIRECT_DISCOUNT' | 'NONE';
+        campaignId?: string | null;
+      };
+    },
+    tx?: Prisma.TransactionClient
+  ): Promise<GroupDiscountAllocationResult> {
+    const {
+      gamingCenterId,
+      items,
+      startTime,
+      customerAccountId,
+      source = ReservationSource.ONLINE,
+      discountSelection,
+    } = params;
+
+    const normalized = normalizeDiscountSelectionInput({
+      selectedDiscountId: discountSelection?.selectedDiscountId,
+      selectedType: discountSelection?.selectedType,
+      campaignId: discountSelection?.campaignId,
+      voucherCode: discountSelection?.voucherCode,
+    });
+
+    const effectivePolicy = await resolveEffectiveCommissionPolicy(gamingCenterId, tx);
+    let targetReached = false;
+    if (effectivePolicy && (!effectivePolicy.applyToOnlineOnly || source === ReservationSource.ONLINE)) {
+      const targetResult = await evaluateMonthlyTarget(gamingCenterId, effectivePolicy, new Date(), tx);
+      targetReached = targetResult.targetReached;
+    }
+
+    const computeItemCommission = (origAmount: number): number => {
+      if (effectivePolicy && (!effectivePolicy.applyToOnlineOnly || source === ReservationSource.ONLINE)) {
+        return computeCommissionAmount(origAmount, effectivePolicy, targetReached);
+      }
+      return 0;
+    };
+
+    const buildNoDiscountResult = (): GroupDiscountAllocationResult => {
+      const outItems = items.map((item) => {
+        const originalAmount = Math.max(0, Math.round(item.grossAmount));
+        const platformCommission = computeItemCommission(originalAmount);
+        const merchantPayoutAmount = computeMerchantPayoutAmount(
+          originalAmount,
+          0,
+          null,
+          platformCommission
+        );
+        return {
+          stationId: item.stationId,
+          originalAmount,
+          discountAmount: 0,
+          customerPayableAmount: originalAmount,
+          platformFundedDiscount: 0,
+          merchantPayoutAmount,
+          platformCommission,
+          discountFundingSource: null,
+          campaignId: null,
+          discountId: null,
+          voucherCode: null,
+        };
+      });
+      const totalOrig = outItems.reduce((s, i) => s + i.originalAmount, 0);
+      const totalComm = outItems.reduce((s, i) => s + i.platformCommission, 0);
+      const totalPayout = outItems.reduce((s, i) => s + i.merchantPayoutAmount, 0);
+      return {
+        originalAmount: totalOrig,
+        discountAmount: 0,
+        customerPayableAmount: totalOrig,
+        platformFundedDiscount: 0,
+        merchantPayoutAmount: totalPayout,
+        platformCommission: totalComm,
+        discountFundingSource: null,
+        campaignId: null,
+        discountId: null,
+        voucherCode: null,
+        eligibleGrossAmount: 0,
+        primaryEligibleStationId: null,
+        items: outItems,
+      };
+    };
+
+    if (normalized.selectedType === 'NONE') {
+      return buildNoDiscountResult();
+    }
+
+    const filterEligibleItemsForCampaign = (campaign: DiscountCampaign) => {
+      return items.filter((item) => {
+        if (
+          Array.isArray(campaign.applicableStationIds) &&
+          campaign.applicableStationIds.length > 0 &&
+          !campaign.applicableStationIds.includes(item.stationId)
+        ) {
+          return false;
+        }
+        if (
+          campaign.targetType === DiscountTargetType.STATION &&
+          campaign.targetId &&
+          campaign.targetId !== item.stationId
+        ) {
+          return false;
+        }
+        if (
+          Array.isArray(campaign.applicableDeviceTypes) &&
+          campaign.applicableDeviceTypes.length > 0 &&
+          item.stationType &&
+          !campaign.applicableDeviceTypes.includes(item.stationType as any)
+        ) {
+          return false;
+        }
+        return true;
+      });
+    };
+
+    const buildCampaignAllocationResult = async (
+      campaign: DiscountCampaign,
+      validatedGroupDiscountAmount: number,
+      eligibleStationIds: Set<string>,
+      eligibleGrossAmount: number,
+      primaryEligibleStationId: string
+    ): Promise<GroupDiscountAllocationResult> => {
+      const eligibleIndices: number[] = [];
+      const eligibleWeights: number[] = [];
+      items.forEach((item, idx) => {
+        if (eligibleStationIds.has(item.stationId)) {
+          eligibleIndices.push(idx);
+          eligibleWeights.push(Math.max(0, Math.round(item.grossAmount)));
+        }
+      });
+
+      const distributedShares = allocateAmountProportionally(
+        eligibleWeights,
+        Math.round(validatedGroupDiscountAmount)
+      );
+      const itemDiscountByIndex = new Map<number, number>();
+      eligibleIndices.forEach((origIdx, i) => {
+        itemDiscountByIndex.set(origIdx, distributedShares[i]);
+      });
+
+      const fundingSource = campaign.fundingSource;
+      const isPlatform = isPlatformFundedDiscountSource(fundingSource);
+
+      const outItems = items.map((item, idx) => {
+        const originalAmount = Math.max(0, Math.round(item.grossAmount));
+        const itemDiscount = itemDiscountByIndex.get(idx) ?? 0;
+        const itemFundingSource = itemDiscount > 0 ? fundingSource : null;
+        const itemPlatformFunded = isPlatform ? itemDiscount : 0;
+        const platformCommission = computeItemCommission(originalAmount);
+        const merchantPayoutAmount = computeMerchantPayoutAmount(
+          originalAmount,
+          itemDiscount,
+          itemFundingSource,
+          platformCommission
+        );
+        return {
+          stationId: item.stationId,
+          originalAmount,
+          discountAmount: itemDiscount,
+          customerPayableAmount: Math.max(0, originalAmount - itemDiscount),
+          platformFundedDiscount: itemPlatformFunded,
+          merchantPayoutAmount,
+          platformCommission,
+          discountFundingSource: itemFundingSource,
+          campaignId: itemDiscount > 0 ? campaign.id : null,
+          discountId: null,
+          voucherCode: itemDiscount > 0 ? campaign.code || null : null,
+        };
+      });
+
+      const totalOrig = outItems.reduce((s, i) => s + i.originalAmount, 0);
+      const totalDiscount = outItems.reduce((s, i) => s + i.discountAmount, 0);
+      const totalPayable = outItems.reduce((s, i) => s + i.customerPayableAmount, 0);
+      const totalPlatformFunded = outItems.reduce((s, i) => s + i.platformFundedDiscount, 0);
+      const totalCommission = outItems.reduce((s, i) => s + i.platformCommission, 0);
+      const totalPayout = outItems.reduce((s, i) => s + i.merchantPayoutAmount, 0);
+
+      return {
+        originalAmount: totalOrig,
+        discountAmount: totalDiscount,
+        customerPayableAmount: totalPayable,
+        platformFundedDiscount: totalPlatformFunded,
+        merchantPayoutAmount: totalPayout,
+        platformCommission: totalCommission,
+        discountFundingSource: totalDiscount > 0 ? fundingSource : null,
+        campaignId: totalDiscount > 0 ? campaign.id : null,
+        discountId: null,
+        voucherCode: totalDiscount > 0 ? campaign.code || null : null,
+        eligibleGrossAmount,
+        primaryEligibleStationId,
+        items: outItems,
+      };
+    };
+
+    // Resolve explicit campaign or direct discount selection
+    let resolvedType = normalized.selectedType;
+    let resolvedCampaign: DiscountCampaign | null = null;
+    let resolvedDirect: Discount | null = null;
+
+    if (normalized.code) {
+      resolvedCampaign = await DiscountsRepo.findCampaignByCode(normalized.code, gamingCenterId, tx);
+      if (!resolvedCampaign) {
+        throw new AppError('کد تخفیف یا کمپین نامعتبر است یا منقضی شده است.', httpStatus.NOT_FOUND, {
+          code: 'INVALID_DISCOUNT_CODE',
+        });
+      }
+      if (normalized.selectedDiscountId && resolvedCampaign.id !== normalized.selectedDiscountId) {
+        throw new AppError(
+          'کد تخفیف با شناسه کمپین انتخاب‌شده مطابقت ندارد.',
+          httpStatus.BAD_REQUEST,
+          { code: 'DUPLICATE_DISCOUNT_SELECTION' }
+        );
+      }
+      resolvedType = 'CAMPAIGN';
+    } else if (normalized.selectedDiscountId) {
+      if (resolvedType === 'CAMPAIGN') {
+        resolvedCampaign = await DiscountsRepo.findCampaignById(normalized.selectedDiscountId, gamingCenterId, tx);
+        if (!resolvedCampaign) {
+          throw new AppError('کمپین تخفیف یافت نشد یا منقضی شده است.', httpStatus.NOT_FOUND, {
+            code: 'INVALID_DISCOUNT_CODE',
+          });
+        }
+      } else if (resolvedType === 'DIRECT_DISCOUNT') {
+        resolvedDirect = await DiscountsRepo.findById(normalized.selectedDiscountId, gamingCenterId, tx);
+        if (!resolvedDirect) {
+          throw new AppError('تخفیف انتخاب شده یافت نشد.', httpStatus.NOT_FOUND, {
+            code: 'DISCOUNT_NOT_FOUND',
+          });
+        }
+      } else {
+        // Infer type when selectedDiscountId provided without selectedType
+        resolvedCampaign = await DiscountsRepo.findCampaignById(normalized.selectedDiscountId, gamingCenterId, tx);
+        if (resolvedCampaign) {
+          resolvedType = 'CAMPAIGN';
+        } else {
+          resolvedDirect = await DiscountsRepo.findById(normalized.selectedDiscountId, gamingCenterId, tx);
+          if (resolvedDirect) {
+            resolvedType = 'DIRECT_DISCOUNT';
+          } else {
+            throw new AppError('تخفیف انتخاب شده یافت نشد.', httpStatus.NOT_FOUND, {
+              code: 'DISCOUNT_NOT_FOUND',
+            });
+          }
+        }
+      }
+    }
+
+    if (resolvedType === 'CAMPAIGN' && resolvedCampaign) {
+      const eligibleItems = filterEligibleItemsForCampaign(resolvedCampaign);
+      if (eligibleItems.length === 0) {
+        throw new AppError(
+          'این کمپین برای هیچ‌یک از دستگاه‌های انتخاب‌شده قابل اعمال نیست.',
+          httpStatus.BAD_REQUEST,
+          { code: 'DISCOUNT_CODE_INELIGIBLE' }
+        );
+      }
+      const eligibleGrossTotal = eligibleItems.reduce((s, i) => s + Math.max(0, Math.round(i.grossAmount)), 0);
+      const primaryStationId = eligibleItems[0].stationId;
+
+      const validation = await validateCampaignForReservation(
+        resolvedCampaign,
+        primaryStationId,
+        eligibleGrossTotal,
+        customerAccountId,
+        startTime,
+        tx,
+        gamingCenterId
+      );
+
+      if (!validation.isValid) {
+        throw new AppError(
+          validation.reason || 'این کد تخفیف برای رزرو گروهی قابل استفاده نیست.',
+          httpStatus.BAD_REQUEST,
+          { code: 'DISCOUNT_CODE_INELIGIBLE' }
+        );
+      }
+
+      return buildCampaignAllocationResult(
+        resolvedCampaign,
+        validation.discountAmount,
+        new Set(eligibleItems.map((i) => i.stationId)),
+        eligibleGrossTotal,
+        primaryStationId
+      );
+    }
+
+    if (resolvedType === 'DIRECT_DISCOUNT' && resolvedDirect) {
+      if (!resolvedDirect.isActive || resolvedDirect.startAt > startTime || resolvedDirect.endAt < startTime) {
+        throw new AppError('تخفیف انتخاب شده منقضی شده یا غیرفعال است.', httpStatus.NOT_FOUND, {
+          code: 'DISCOUNT_NOT_FOUND',
+        });
+      }
+
+      const eligibleItems = items.filter((item) =>
+        resolvedDirect!.targetType !== DiscountTargetType.STATION ||
+        resolvedDirect!.targetId === item.stationId
+      );
+      if (eligibleItems.length === 0) {
+        throw new AppError('این تخفیف برای دستگاه‌های انتخاب‌شده معتبر نیست.', httpStatus.BAD_REQUEST, {
+          code: 'DISCOUNT_TARGET_MISMATCH',
+        });
+      }
+
+      const itemDiscountByIndex = new Map<number, number>();
+      if (resolvedDirect.valueType === DiscountValueType.FIXED_AMOUNT) {
+        const eligibleIndices: number[] = [];
+        const eligibleWeights: number[] = [];
+        items.forEach((item, idx) => {
+          if (
+            resolvedDirect!.targetType !== DiscountTargetType.STATION ||
+            resolvedDirect!.targetId === item.stationId
+          ) {
+            eligibleIndices.push(idx);
+            eligibleWeights.push(Math.max(0, Math.round(item.grossAmount)));
+          }
+        });
+        const shares = allocateAmountProportionally(eligibleWeights, Math.round(resolvedDirect.value));
+        eligibleIndices.forEach((origIdx, i) => {
+          itemDiscountByIndex.set(origIdx, shares[i]);
+        });
+      } else {
+        items.forEach((item, idx) => {
+          if (
+            resolvedDirect!.targetType !== DiscountTargetType.STATION ||
+            resolvedDirect!.targetId === item.stationId
+          ) {
+            const disc = Math.round(
+              calculateDiscountAmount(item.grossAmount, resolvedDirect!.valueType, resolvedDirect!.value)
+            );
+            itemDiscountByIndex.set(idx, disc);
+          }
+        });
+      }
+
+      const outItems = items.map((item, idx) => {
+        const originalAmount = Math.max(0, Math.round(item.grossAmount));
+        const itemDiscount = itemDiscountByIndex.get(idx) ?? 0;
+        const itemFundingSource = itemDiscount > 0 ? DiscountFundingSource.MERCHANT_FUNDED : null;
+        const platformCommission = computeItemCommission(originalAmount);
+        const merchantPayoutAmount = computeMerchantPayoutAmount(
+          originalAmount,
+          itemDiscount,
+          itemFundingSource,
+          platformCommission
+        );
+        return {
+          stationId: item.stationId,
+          originalAmount,
+          discountAmount: itemDiscount,
+          customerPayableAmount: Math.max(0, originalAmount - itemDiscount),
+          platformFundedDiscount: 0,
+          merchantPayoutAmount,
+          platformCommission,
+          discountFundingSource: itemFundingSource,
+          campaignId: null,
+          discountId: itemDiscount > 0 ? resolvedDirect!.id : null,
+          voucherCode: null,
+        };
+      });
+
+      const totalOrig = outItems.reduce((s, i) => s + i.originalAmount, 0);
+      const totalDiscount = outItems.reduce((s, i) => s + i.discountAmount, 0);
+      const totalPayable = outItems.reduce((s, i) => s + i.customerPayableAmount, 0);
+      const totalCommission = outItems.reduce((s, i) => s + i.platformCommission, 0);
+      const totalPayout = outItems.reduce((s, i) => s + i.merchantPayoutAmount, 0);
+
+      return {
+        originalAmount: totalOrig,
+        discountAmount: totalDiscount,
+        customerPayableAmount: totalPayable,
+        platformFundedDiscount: 0,
+        merchantPayoutAmount: totalPayout,
+        platformCommission: totalCommission,
+        discountFundingSource: totalDiscount > 0 ? DiscountFundingSource.MERCHANT_FUNDED : null,
+        campaignId: null,
+        discountId: totalDiscount > 0 ? resolvedDirect.id : null,
+        voucherCode: null,
+        eligibleGrossAmount: 0,
+        primaryEligibleStationId: null,
+        items: outItems,
+      };
+    }
+
+    // Automatic selection (compare direct per-item discounts vs automatic active campaigns)
+    const directOutItems: GroupDiscountAllocationResult['items'] = [];
+    for (const item of items) {
+      const originalAmount = Math.max(0, Math.round(item.grossAmount));
+      const { applicableDiscount, discountAmount: rawDisc } = await this.calculateApplicableDiscount(
+        gamingCenterId,
+        item.stationId,
+        originalAmount,
+        startTime,
+        tx
+      );
+      const itemDiscount = Math.min(originalAmount, Math.max(0, Math.round(rawDisc)));
+      const itemFundingSource =
+        applicableDiscount && itemDiscount > 0 ? DiscountFundingSource.MERCHANT_FUNDED : null;
+      const platformCommission = computeItemCommission(originalAmount);
+      const merchantPayoutAmount = computeMerchantPayoutAmount(
+        originalAmount,
+        itemDiscount,
+        itemFundingSource,
+        platformCommission
+      );
+
+      directOutItems.push({
+        stationId: item.stationId,
+        originalAmount,
+        discountAmount: itemDiscount,
+        customerPayableAmount: Math.max(0, originalAmount - itemDiscount),
+        platformFundedDiscount: 0,
+        merchantPayoutAmount,
+        platformCommission,
+        discountFundingSource: itemFundingSource,
+        campaignId: null,
+        discountId: itemDiscount > 0 ? (applicableDiscount?.id ?? null) : null,
+        voucherCode: null,
+      });
+    }
+
+    const directTotalDiscount = directOutItems.reduce((s, i) => s + i.discountAmount, 0);
+
+    // Check active AUTOMATIC campaigns
+    const rawAutoCampaigns = await DiscountsRepo.findActiveApplicableCampaigns(gamingCenterId, startTime, tx);
+    const automaticCampaigns = (Array.isArray(rawAutoCampaigns) ? rawAutoCampaigns : []).filter(
+      (c) => c.codeType === DiscountCodeType.AUTOMATIC
+    );
+
+    let bestAutoCampaign: {
+      campaign: DiscountCampaign;
+      discountAmount: number;
+      eligibleStationIds: Set<string>;
+      eligibleGrossAmount: number;
+      primaryStationId: string;
+    } | null = null;
+
+    for (const c of automaticCampaigns) {
+      const eligibleItems = filterEligibleItemsForCampaign(c);
+      if (eligibleItems.length === 0) continue;
+      const eligibleGrossTotal = eligibleItems.reduce(
+        (s, i) => s + Math.max(0, Math.round(i.grossAmount)),
+        0
+      );
+      const primaryStationId = eligibleItems[0].stationId;
+      const validation = await validateCampaignForReservation(
+        c,
+        primaryStationId,
+        eligibleGrossTotal,
+        customerAccountId,
+        startTime,
+        tx,
+        gamingCenterId
+      );
+      if (
+        validation.isValid &&
+        validation.discountAmount > directTotalDiscount &&
+        (!bestAutoCampaign || validation.discountAmount > bestAutoCampaign.discountAmount)
+      ) {
+        bestAutoCampaign = {
+          campaign: c,
+          discountAmount: validation.discountAmount,
+          eligibleStationIds: new Set(eligibleItems.map((i) => i.stationId)),
+          eligibleGrossAmount: eligibleGrossTotal,
+          primaryStationId,
+        };
+      }
+    }
+
+    if (bestAutoCampaign) {
+      return buildCampaignAllocationResult(
+        bestAutoCampaign.campaign,
+        bestAutoCampaign.discountAmount,
+        bestAutoCampaign.eligibleStationIds,
+        bestAutoCampaign.eligibleGrossAmount,
+        bestAutoCampaign.primaryStationId
+      );
+    }
+
+    const totalOrig = directOutItems.reduce((s, i) => s + i.originalAmount, 0);
+    const totalPayable = directOutItems.reduce((s, i) => s + i.customerPayableAmount, 0);
+    const totalComm = directOutItems.reduce((s, i) => s + i.platformCommission, 0);
+    const totalPayout = directOutItems.reduce((s, i) => s + i.merchantPayoutAmount, 0);
+    const firstDiscountId = directOutItems.find((i) => i.discountId)?.discountId ?? null;
+
+    return {
+      originalAmount: totalOrig,
+      discountAmount: directTotalDiscount,
+      customerPayableAmount: totalPayable,
+      platformFundedDiscount: 0,
+      merchantPayoutAmount: totalPayout,
+      platformCommission: totalComm,
+      discountFundingSource: directTotalDiscount > 0 ? DiscountFundingSource.MERCHANT_FUNDED : null,
+      campaignId: null,
+      discountId: firstDiscountId,
+      voucherCode: null,
+      eligibleGrossAmount: 0,
+      primaryEligibleStationId: null,
+      items: directOutItems,
+    };
+  },
+
   async calculateDiscountSelection(
     gamingCenterId: string,
-    input: CalculateDiscountSelectionInput,
+    input: CalculateDiscountSelectionInput & { excludeReservationId?: string },
     actor?: RequestActor,
     tx?: Prisma.TransactionClient
   ) {
@@ -1140,10 +1978,25 @@ export const discountsStation = {
     const customerAccountId =
       input.customerAccountId ||
       (actor?.actorType === SessionActorType.CUSTOMER ? actor.id : undefined);
-    const basePrice = input.basePrice;
+    const normalized = normalizeDiscountSelectionInput({
+      selectedDiscountId: input.selectedDiscountId,
+      selectedType: input.selectedType,
+      campaignId: (input as any).campaignId,
+      code: input.code,
+    });
+    const basePrice = await resolveAuthoritativeBasePrice(
+      gamingCenterId,
+      input.stationId,
+      {
+        basePrice: input.basePrice,
+        durationHours: (input as any).durationHours,
+        durationMinutes: (input as any).durationMinutes,
+      },
+      tx
+    );
 
     // 1. Explicit NONE or No Discount chosen
-    if (input.selectedType === 'NONE' || (!input.selectedDiscountId && !input.code)) {
+    if (normalized.selectedType === 'NONE' || (!normalized.selectedDiscountId && !normalized.code)) {
       const financials = await calculateFinancialBreakdown(
         gamingCenterId,
         basePrice,
@@ -1193,15 +2046,46 @@ export const discountsStation = {
     let discountId: string | null = null;
     let voucherCode: string | null = null;
 
-    // 2. Campaign Discount (by ID or Code)
-    if (input.code || input.selectedType === 'CAMPAIGN') {
-      let campaign: DiscountCampaign | null = null;
-      if (input.code) {
-        campaign = await DiscountsRepo.findCampaignByCode(input.code.trim(), gamingCenterId, tx);
-      } else if (input.selectedDiscountId) {
-        campaign = await DiscountsRepo.findCampaignById(input.selectedDiscountId, gamingCenterId, tx);
-      }
+    let resolvedType = normalized.selectedType;
+    let campaign: DiscountCampaign | null = null;
+    let direct: Discount | null = null;
 
+    if (normalized.code) {
+      campaign = await DiscountsRepo.findCampaignByCode(normalized.code, gamingCenterId, tx);
+      if (!campaign) {
+        throw new AppError('کد تخفیف یا کمپین نامعتبر است یا منقضی شده است.', httpStatus.NOT_FOUND, {
+          code: 'INVALID_DISCOUNT_CODE',
+        });
+      }
+      if (normalized.selectedDiscountId && campaign.id !== normalized.selectedDiscountId) {
+        throw new AppError(
+          'کد تخفیف با شناسه کمپین انتخاب‌شده مطابقت ندارد.',
+          httpStatus.BAD_REQUEST,
+          { code: 'DUPLICATE_DISCOUNT_SELECTION' }
+        );
+      }
+      resolvedType = 'CAMPAIGN';
+    } else if (normalized.selectedDiscountId) {
+      if (resolvedType === 'CAMPAIGN') {
+        campaign = await DiscountsRepo.findCampaignById(normalized.selectedDiscountId, gamingCenterId, tx);
+      } else if (resolvedType === 'DIRECT_DISCOUNT') {
+        direct = await DiscountsRepo.findById(normalized.selectedDiscountId, gamingCenterId, tx);
+      } else {
+        // Resolve automatically when selectedType is omitted instead of returning 0 discount
+        campaign = await DiscountsRepo.findCampaignById(normalized.selectedDiscountId, gamingCenterId, tx);
+        if (campaign) {
+          resolvedType = 'CAMPAIGN';
+        } else {
+          direct = await DiscountsRepo.findById(normalized.selectedDiscountId, gamingCenterId, tx);
+          if (direct) {
+            resolvedType = 'DIRECT_DISCOUNT';
+          }
+        }
+      }
+    }
+
+    // 2. Campaign Discount (by ID or Code)
+    if (resolvedType === 'CAMPAIGN') {
       if (!campaign) {
         throw new AppError('کد تخفیف یا کمپین نامعتبر است یا منقضی شده است.', httpStatus.NOT_FOUND, {
           code: 'INVALID_DISCOUNT_CODE',
@@ -1215,7 +2099,8 @@ export const discountsStation = {
         customerAccountId,
         atTime,
         tx,
-        gamingCenterId
+        gamingCenterId,
+        input.excludeReservationId
       );
 
       if (!validation.isValid) {
@@ -1238,9 +2123,8 @@ export const discountsStation = {
         discountAmount,
         fundingSource,
       };
-    } else if (input.selectedType === 'DIRECT_DISCOUNT' && input.selectedDiscountId) {
+    } else if (resolvedType === 'DIRECT_DISCOUNT') {
       // 3. Direct Discount
-      const direct = await DiscountsRepo.findById(input.selectedDiscountId, gamingCenterId, tx);
       if (!direct || !direct.isActive || direct.startAt > atTime || direct.endAt < atTime) {
         throw new AppError('تخفیف انتخاب شده منقضی شده یا غیرفعال است.', httpStatus.NOT_FOUND, {
           code: 'DISCOUNT_NOT_FOUND',
@@ -1266,6 +2150,10 @@ export const discountsStation = {
         discountAmount,
         fundingSource,
       };
+    } else {
+      throw new AppError('تخفیف انتخاب‌شده یافت نشد.', httpStatus.NOT_FOUND, {
+        code: 'DISCOUNT_NOT_FOUND',
+      });
     }
 
     const financials = await calculateFinancialBreakdown(
@@ -1283,6 +2171,7 @@ export const discountsStation = {
         basePrice,
         startTime: input.startTime,
         customerAccountId,
+        manualCode: normalized.code,
       },
       actor,
       tx
@@ -1313,7 +2202,7 @@ export const discountsStation = {
 
   async reserveDiscount(
     gamingCenterId: string,
-    input: ReserveDiscountInput,
+    input: ReserveDiscountInput & { excludeReservationId?: string },
     actor?: RequestActor,
     tx?: Prisma.TransactionClient
   ) {
@@ -1349,30 +2238,40 @@ export const discountsStation = {
         }
       }
 
+      const normalized = normalizeDiscountSelectionInput({
+        selectedDiscountId: input.selectedDiscountId,
+        selectedType: input.selectedType,
+        campaignId: (input as any).campaignId,
+        code: input.code,
+      });
+
       // 2. Lock campaign upfront when known so all limits & audience checks run under FOR UPDATE lock
       let preLockedCampaign: DiscountCampaign | null = null;
-      if (input.code) {
+      if (normalized.code) {
         preLockedCampaign = await DiscountsRepo.findCampaignByCodeForUpdate(
-          input.code.trim(),
+          normalized.code,
           gamingCenterId,
           t
         );
-      } else if (input.selectedType === 'CAMPAIGN' && input.selectedDiscountId) {
-        preLockedCampaign = await DiscountsRepo.lockCampaignForUpdate(input.selectedDiscountId, t);
+      } else if (normalized.selectedType === 'CAMPAIGN' && normalized.selectedDiscountId) {
+        preLockedCampaign = await DiscountsRepo.lockCampaignForUpdate(normalized.selectedDiscountId, t);
       }
 
-      // 3. Validate and calculate selection
+      // 3. Validate and calculate selection (first check, including user limit)
       const calculation = await this.calculateDiscountSelection(
         gamingCenterId,
         {
           stationId: input.stationId,
           basePrice: input.basePrice,
+          durationHours: (input as any).durationHours,
+          durationMinutes: (input as any).durationMinutes,
           startTime: input.startTime,
           customerAccountId: resolvedCustomerAccountId,
-          selectedDiscountId: input.selectedDiscountId,
-          selectedType: input.selectedType,
-          code: input.code,
-        },
+          selectedDiscountId: normalized.selectedDiscountId,
+          selectedType: normalized.selectedType,
+          code: normalized.code,
+          excludeReservationId: input.excludeReservationId,
+        } as CalculateDiscountSelectionInput & { excludeReservationId?: string },
         actor,
         t
       );
@@ -1399,11 +2298,12 @@ export const discountsStation = {
         const lockedValidation = await validateCampaignForReservation(
           lockedCampaign,
           input.stationId,
-          input.basePrice,
+          calculation.originalAmount,
           resolvedCustomerAccountId,
           input.startTime ? new Date(input.startTime) : new Date(),
           t,
-          gamingCenterId
+          gamingCenterId,
+          input.excludeReservationId
         );
         if (!lockedValidation.isValid || lockedValidation.discountAmount <= 0) {
           throw new AppError(
@@ -1450,7 +2350,7 @@ export const discountsStation = {
           discountAmount: calculation.discountAmount,
           originalPrice: calculation.originalAmount,
           finalPrice: calculation.customerPayableAmount,
-          fundingSource: calculation.fundingSource || DiscountFundingSource.MERCHANT_FUNDED,
+          fundingSource: calculation.discountFundingSource || DiscountFundingSource.MERCHANT_FUNDED,
           status: DiscountUsageStatus.RESERVED,
           reservedAt: new Date(),
           expiresAt,
@@ -1476,10 +2376,12 @@ export const discountsStation = {
       let usage: DiscountUsageWithRelations | null = null;
       if (options?.usageId) {
         usage = (await DiscountsRepo.findUsageById(options.usageId, t)) as DiscountUsageWithRelations | null;
-      } else if (reservationId) {
-        usage = (await DiscountsRepo.findActiveUsageForReservation(reservationId, t)) as DiscountUsageWithRelations | null;
-      } else if (options?.bookingHoldId) {
+      }
+      if (!usage && options?.bookingHoldId) {
         usage = (await DiscountsRepo.findActiveUsageForHold(options.bookingHoldId, t)) as DiscountUsageWithRelations | null;
+      }
+      if (!usage && reservationId) {
+        usage = (await DiscountsRepo.findActiveUsageForReservation(reservationId, t)) as DiscountUsageWithRelations | null;
       }
 
       if (!usage) return null;
@@ -1524,9 +2426,11 @@ export const discountsStation = {
       let usage: DiscountUsageWithRelations | null = null;
       if (options.usageId) {
         usage = (await DiscountsRepo.findUsageById(options.usageId, t)) as DiscountUsageWithRelations | null;
-      } else if (options.reservationId) {
+      }
+      if (!usage && options.reservationId) {
         usage = (await DiscountsRepo.findActiveUsageForReservation(options.reservationId, t)) as DiscountUsageWithRelations | null;
-      } else if (options.bookingHoldId) {
+      }
+      if (!usage && options.bookingHoldId) {
         usage = (await DiscountsRepo.findActiveUsageForHold(options.bookingHoldId, t)) as DiscountUsageWithRelations | null;
       }
 

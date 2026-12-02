@@ -39,6 +39,7 @@ import {
   validateStaffShiftHours,
 } from './reservation.validation';
 import { GroupBookingRepo } from '../group-booking/group-booking.repo';
+import { resolveReservationPayableAmount } from '../payments/payment-calculation';
 import { CancelReservationInput, RescheduleReservationInput } from './reservation.dto';
 
 const findAndValidateReservation = async (
@@ -56,6 +57,8 @@ const assertReservationPayableEligibility = (
   reservation: {
     paymentState?: ReservationPaymentState | null;
     source?: ReservationSource | null;
+    originalAmount?: number | null;
+    discountAmount?: number | null;
     customerPayableAmount?: number | null;
     totalPrice?: number | null;
   },
@@ -72,12 +75,7 @@ const assertReservationPayableEligibility = (
     );
   }
 
-  let payableAmount = 0;
-  if (typeof reservation.customerPayableAmount === 'number' && reservation.customerPayableAmount > 0) {
-    payableAmount = reservation.customerPayableAmount;
-  } else if (typeof reservation.totalPrice === 'number') {
-    payableAmount = reservation.totalPrice;
-  }
+  const payableAmount = resolveReservationPayableAmount(reservation);
 
   if (
     reservation.source === ReservationSource.ONLINE &&
@@ -812,13 +810,19 @@ export const reservationLifecycle = {
           reservation.customerAccountId,
           reservation.voucherCode,
           tx,
-          reservation.source
+          reservation.source,
+          {
+            selectedDiscountId: reservation.campaignId || reservation.discountId,
+            selectedType: reservation.campaignId
+              ? 'CAMPAIGN'
+              : reservation.discountId
+                ? 'DIRECT_DISCOUNT'
+                : undefined,
+            excludeReservationId: reservation.id,
+          }
         );
 
-        const existingPayable =
-          typeof reservation.customerPayableAmount === 'number'
-            ? reservation.customerPayableAmount
-            : reservation.totalPrice;
+        const existingPayable = resolveReservationPayableAmount(reservation);
         if (
           actor.actorType === SessionActorType.CUSTOMER &&
           isPaidOrPartial &&
@@ -851,6 +855,7 @@ export const reservationLifecycle = {
           discountFundingSource: financials.discountFundingSource,
           campaignId: financials.campaignId,
           discountId: financials.discountId,
+          voucherCode: financials.voucherCode,
         };
 
         if (data.reason) {
@@ -1021,6 +1026,13 @@ export const reservationLifecycle = {
                 await commissionsStation.reverseCommissionForReservation(
                   child.id,
                   { reason: 'Group booking expired' },
+                  tx
+                );
+              }
+              if (typeof discountsStation?.releaseDiscountForReservation === 'function') {
+                await discountsStation.releaseDiscountForReservation(
+                  child.id,
+                  'Group booking expired before payment completion',
                   tx
                 );
               }

@@ -1,8 +1,9 @@
-import { ReconciliationStatus, PaymentStatus, RefundStatus, Prisma } from '@prisma/client';
+import { ReconciliationStatus, PaymentStatus, RefundStatus, LedgerEntryType, Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
 import { PaymentProviderFactory } from './providers';
+import { isPlatformFundedDiscountSource } from '../discounts/discounts.station';
 
 export interface ReconcilePaymentInput {
   gamingCenterId: string;
@@ -94,6 +95,70 @@ const reconcilePayment = async ({ gamingCenterId, paymentId }: ReconcilePaymentI
         status = ReconciliationStatus.UNCONFIRMED_PROVIDER_STATE;
       }
       discrepancies.push(`Refund ${refund.id} is in AMBIGUOUS state and requires investigation.`);
+    }
+  }
+
+  // Verify platform discount subsidy ledger balance on completed settled reservations
+  if (
+    payment.status === PaymentStatus.PAID &&
+    payment.reservationId &&
+    typeof prisma?.reservation?.findUnique === 'function'
+  ) {
+    const reservation = await Promise.resolve(
+      prisma.reservation.findUnique({
+        where: { id: payment.reservationId },
+        include: { earning: true },
+      })
+    ).catch(() => null);
+
+    if (
+      reservation &&
+      reservation.status === 'COMPLETED' &&
+      isPlatformFundedDiscountSource(reservation.discountFundingSource)
+    ) {
+      const expectedSubsidy = Math.round(
+        reservation.platformFundedDiscount > 0
+          ? reservation.platformFundedDiscount
+          : reservation.discountAmount || 0
+      );
+
+      if (expectedSubsidy > 0) {
+        const subsidyFromPayment = payment.ledgerEntries.find(
+          (e) => e.entryType === LedgerEntryType.PLATFORM_DISCOUNT_SUBSIDY
+        );
+        const subsidyEntry =
+          subsidyFromPayment ||
+          (typeof prisma?.ledgerEntry?.findUnique === 'function'
+            ? await Promise.resolve(
+                prisma.ledgerEntry.findUnique({
+                  where: { idempotencyKey: `platform-subsidy-${reservation.id}` },
+                })
+              ).catch(() => null)
+            : null);
+
+        if (!subsidyEntry) {
+          status = ReconciliationStatus.DISCREPANCY_STATUS;
+          discrepancies.push(
+            `Completed platform-discounted reservation ${reservation.id} is missing PLATFORM_DISCOUNT_SUBSIDY ledger entry.`
+          );
+        } else if (subsidyEntry.amount !== expectedSubsidy) {
+          status = ReconciliationStatus.DISCREPANCY_AMOUNT;
+          discrepancies.push(
+            `PLATFORM_DISCOUNT_SUBSIDY amount (${subsidyEntry.amount}) does not match expected subsidy (${expectedSubsidy}).`
+          );
+        } else if (collectionLedger && reservation.earning && reservation.merchantPayoutAmount > 0) {
+          const totalIn = collectionLedger.amount + subsidyEntry.amount;
+          const totalOut =
+            Math.round(reservation.merchantPayoutAmount) +
+            Math.round(reservation.earning.commissionAmount);
+          if (totalIn !== totalOut) {
+            status = ReconciliationStatus.DISCREPANCY_AMOUNT;
+            discrepancies.push(
+              `Settlement imbalance for reservation ${reservation.id}: customerCollection + subsidy (${totalIn}) != merchantPayout + commission (${totalOut}).`
+            );
+          }
+        }
+      }
     }
   }
 

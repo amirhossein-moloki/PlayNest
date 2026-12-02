@@ -1,4 +1,5 @@
 import {
+  DiscountFundingSource,
   Prisma,
   ReservationStatus,
   ReservationPaymentState,
@@ -121,7 +122,14 @@ export const GroupBookingRepo = {
       endTime: Date;
       totalHours: number;
       totalPrice: number;
+      originalAmount?: number;
+      customerPayableAmount?: number;
       discountAmount: number;
+      platformFundedDiscount?: number;
+      merchantPayoutAmount?: number;
+      discountFundingSource?: DiscountFundingSource | null;
+      campaignId?: string | null;
+      voucherCode?: string | null;
       status: ReservationStatus;
       paymentState: ReservationPaymentState;
       source?: ReservationSource;
@@ -132,8 +140,14 @@ export const GroupBookingRepo = {
         stationId: string;
         staffId?: string;
         price: number;
+        originalAmount?: number;
         discountAmount: number;
+        platformFundedDiscount?: number;
+        merchantPayoutAmount?: number;
+        discountFundingSource?: DiscountFundingSource | null;
+        campaignId?: string | null;
         discountId?: string;
+        voucherCode?: string | null;
         stationSnapshot: {
           name: string;
           hourlyPrice: number;
@@ -143,6 +157,20 @@ export const GroupBookingRepo = {
     },
     tx: Prisma.TransactionClient
   ) {
+    const groupOriginalAmount =
+      data.originalAmount ??
+      data.items.reduce(
+        (sum, item) => sum + (item.originalAmount ?? item.price + (item.discountAmount ?? 0)),
+        0
+      );
+    const groupPayableAmount = data.customerPayableAmount ?? data.totalPrice;
+    const groupPlatformFunded =
+      data.platformFundedDiscount ??
+      data.items.reduce((sum, item) => sum + (item.platformFundedDiscount ?? 0), 0);
+    const groupMerchantPayout =
+      data.merchantPayoutAmount ??
+      data.items.reduce((sum, item) => sum + (item.merchantPayoutAmount ?? 0), 0);
+
     // 1. Create GroupBooking
     const groupBooking = await tx.groupBooking.create({
       data: {
@@ -154,7 +182,14 @@ export const GroupBookingRepo = {
         endTime: data.endTime,
         totalHours: data.totalHours,
         totalPrice: data.totalPrice,
+        originalAmount: groupOriginalAmount,
+        customerPayableAmount: groupPayableAmount,
         discountAmount: data.discountAmount,
+        platformFundedDiscount: groupPlatformFunded,
+        merchantPayoutAmount: groupMerchantPayout,
+        discountFundingSource: data.discountFundingSource ?? null,
+        campaignId: data.campaignId ?? null,
+        voucherCode: data.voucherCode ?? null,
         status: data.status,
         paymentState: data.paymentState,
         note: data.note,
@@ -166,6 +201,16 @@ export const GroupBookingRepo = {
     // 2. For each item, create Reservation & GroupBookingItem
     for (const item of data.items) {
       const checkInCode = await generateUniqueCheckInCode(data.gamingCenterId, tx);
+      const itemOriginalAmount = item.originalAmount ?? item.price + (item.discountAmount ?? 0);
+      const itemCampaignId = item.campaignId ?? data.campaignId ?? null;
+      const itemFundingSource =
+        item.discountFundingSource ??
+        (item.discountAmount > 0
+          ? data.discountFundingSource ??
+            (item.discountId && !itemCampaignId ? DiscountFundingSource.MERCHANT_FUNDED : null)
+          : null);
+      const itemVoucherCode = item.voucherCode ?? data.voucherCode ?? null;
+
       const reservation = await tx.reservation.create({
         data: {
           gamingCenterId: data.gamingCenterId,
@@ -179,10 +224,15 @@ export const GroupBookingRepo = {
           endTime: data.endTime,
           totalHours: data.totalHours,
           totalPrice: item.price,
-          originalAmount: item.price + (item.discountAmount ?? 0),
+          originalAmount: itemOriginalAmount,
           customerPayableAmount: item.price,
           discountAmount: item.discountAmount,
+          platformFundedDiscount: item.platformFundedDiscount ?? 0,
+          merchantPayoutAmount: item.merchantPayoutAmount ?? 0,
+          discountFundingSource: itemFundingSource,
+          campaignId: itemCampaignId,
           discountId: item.discountId,
+          voucherCode: itemVoucherCode,
           status: data.status,
           source: data.source || ReservationSource.WALK_IN,
           checkInCode,
@@ -201,7 +251,12 @@ export const GroupBookingRepo = {
           staffId: item.staffId,
           reservationId: reservation.id,
           price: item.price,
+          originalAmount: itemOriginalAmount,
           discountAmount: item.discountAmount,
+          platformFundedDiscount: item.platformFundedDiscount ?? 0,
+          merchantPayoutAmount: item.merchantPayoutAmount ?? 0,
+          discountFundingSource: itemFundingSource,
+          campaignId: itemCampaignId,
         },
       });
     }
