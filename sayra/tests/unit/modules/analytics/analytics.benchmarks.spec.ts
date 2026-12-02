@@ -33,8 +33,8 @@ describe('AnalyticsStation Phase 7 Benchmarking & Growth Insights Unit Tests', (
 
     jest.spyOn(AnalyticsRepo, 'getLiveReservationStats').mockResolvedValue({
       byStatus: [
-        { status: 'COMPLETED', _count: { _all: 8 }, _sum: { totalPrice: 1000, totalHours: 16 } },
-        { status: 'CANCELED', _count: { _all: 2 }, _sum: { totalPrice: 0, totalHours: 0 } },
+        { status: 'COMPLETED', _count: { _all: 8 }, _sum: { totalPrice: 1000, platformFundedDiscount: 0, totalHours: 16 } },
+        { status: 'CANCELED', _count: { _all: 2 }, _sum: { totalPrice: 0, platformFundedDiscount: 0, totalHours: 0 } },
       ],
       byStation: [],
       totalCount: 10,

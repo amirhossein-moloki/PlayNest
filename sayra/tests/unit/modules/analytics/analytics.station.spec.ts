@@ -310,4 +310,61 @@ describe('AnalyticsStation', () => {
       expect(result.statusDistribution).toHaveLength(2);
     });
   });
+
+  describe('Platform-Funded Campaign Revenue & Cash Attribution (Grando regression)', () => {
+    it('includes platformFundedDiscount in getSummary totalRevenue/realizedCash even over stale GamingCenterAnalytics row, and in getFinancialReport merchantRecognizedRevenue', async () => {
+      MockedRepo.getSummaryStats.mockResolvedValue({
+        totalReservations: 1,
+        completedReservations: 1,
+        canceledReservations: 0,
+        revenue: 150000, // stale pre-fix snapshot without platform subsidy
+        realizedCash: 150000,
+      } as any);
+
+      MockedRepo.getLiveReservationStats.mockResolvedValue({
+        byStatus: [
+          {
+            status: 'COMPLETED',
+            _count: { _all: 1 },
+            _sum: { totalPrice: 150000, platformFundedDiscount: 14850000, totalHours: 1 },
+          },
+        ],
+        byStation: [{ stationId: 'st-1', _count: { _all: 1 }, _sum: { totalPrice: 150000, platformFundedDiscount: 14850000, totalHours: 1 } }],
+        totalCount: 1,
+      } as any);
+
+      MockedRepo.getNewCustomersCount.mockResolvedValue(1);
+      MockedRepo.getLiveFinancialStats.mockResolvedValue({
+        paidPayments: [{ currency: 'IRR', _sum: { amount: 150000 }, _count: { _all: 1 } }],
+        paymentsByStatus: [{ status: 'PAID', currency: 'IRR', _sum: { amount: 150000 }, _count: { _all: 1 } }],
+        paymentsByMethod: [{ method: 'ONLINE', currency: 'IRR', _sum: { amount: 150000 }, _count: { _all: 1 } }],
+        paymentsByProvider: [{ provider: 'ZIBAL', currency: 'IRR', _sum: { amount: 150000 }, _count: { _all: 1 } }],
+        refunds: [],
+        ledgerEntries: [],
+      } as any);
+
+      const summary = await AnalyticsStation.getSummary(gamingCenterId, startDate, endDate);
+      expect(summary.totalRevenue).toBe(15000000);
+      expect(summary.realizedCash).toBe(15000000);
+      expect(summary.averageReservationValue).toBe(15000000);
+
+      MockedRepo.getApprovedExpenses.mockResolvedValue({
+        byCategory: [],
+        totalAmount: 0,
+        count: 0,
+      } as any);
+      MockedRepo.getDiscountFundingBreakdown.mockResolvedValue({
+        grossOriginalAmount: 15000000,
+        totalDiscount: 14850000,
+        platformFunded: 14850000,
+        merchantFunded: 0,
+      });
+
+      const report = await AnalyticsStation.getFinancialReport(gamingCenterId, startDate, endDate);
+      expect(report.summary.grossCollected).toBe(150000);
+      expect(report.summary.netCollected).toBe(150000);
+      expect(report.summary.merchantRecognizedRevenue).toBe(15000000);
+      expect(report.discountAnalysis.platformFundedDiscount).toBe(14850000);
+    });
+  });
 });

@@ -123,12 +123,12 @@ describe('ExpenseService & Net Profit Calculation', () => {
 
       expect(report.summary.grossCollected).toBe(10000000);
       expect(report.summary.totalRefunded).toBe(1000000);
-      expect(report.summary.merchantRecognizedRevenue).toBe(9000000);
+      expect(report.summary.merchantRecognizedRevenue).toBe(10000000);
 
       expect(report.profitability.status).toBe('CALCULATED');
       expect(report.profitability.cost).toBe(3000000);
-      expect(report.profitability.netProfit).toBe(6000000); // 9M - 3M
-      expect(report.profitability.profitMargin).toBe(66.67);
+      expect(report.profitability.netProfit).toBe(7000000); // 9M netCollected + 1M platformFunded - 3M
+      expect(report.profitability.profitMargin).toBe(70);
     });
 
     it('should return NOT_CALCULABLE when no expense data exists for period', async () => {

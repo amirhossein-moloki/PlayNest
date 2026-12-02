@@ -85,10 +85,20 @@ export const AnalyticsStation = {
 
       const completedReservations = stats?.completedReservations || completedStats?._count._all || 0;
       const canceledReservations = stats?.canceledReservations || canceledStats?._count._all || 0;
-      const totalRevenue = stats?.revenue || completedStats?._sum.totalPrice || 0;
+      const completedPlatformSubsidy =
+        (completedStats?._sum as { platformFundedDiscount?: number | null } | undefined)?.platformFundedDiscount || 0;
+      const completedLiveRevenue = (completedStats?._sum.totalPrice || 0) + completedPlatformSubsidy;
+      const totalRevenue =
+        stats?.revenue && stats.revenue >= completedLiveRevenue
+          ? stats.revenue
+          : completedLiveRevenue || stats?.revenue || 0;
 
-      const realizedCashFromPayments = financialStats.paidPayments.reduce((sum, p) => sum + (p._sum.amount || 0), 0);
-      const realizedCash = stats?.realizedCash || realizedCashFromPayments;
+      const realizedCashFromPayments =
+        financialStats.paidPayments.reduce((sum, p) => sum + (p._sum.amount || 0), 0) + completedPlatformSubsidy;
+      const realizedCash =
+        stats?.realizedCash && stats.realizedCash >= realizedCashFromPayments
+          ? stats.realizedCash
+          : realizedCashFromPayments || stats?.realizedCash || 0;
 
       const eligibleForCompletion = totalReservations - canceledReservations;
       const completionRate =
@@ -137,10 +147,12 @@ export const AnalyticsStation = {
       const allStatuses = ['CONFIRMED', 'COMPLETED', 'CANCELED', 'NO_SHOW', 'EXPIRED', 'PENDING', 'IN_PROGRESS'];
       const statusDistribution = allStatuses.map((st) => {
         const found = liveResStats.byStatus.find((s) => s.status === st);
+        const foundSubsidy =
+          (found?._sum as { platformFundedDiscount?: number | null } | undefined)?.platformFundedDiscount || 0;
         return {
           status: st,
           count: found?._count._all || 0,
-          totalPrice: found?._sum.totalPrice || 0,
+          totalPrice: (found?._sum.totalPrice || 0) + foundSubsidy,
           totalHours: found?._sum.totalHours || 0,
         };
       });
@@ -202,13 +214,15 @@ export const AnalyticsStation = {
       // Station breakdown
       const stationBreakdown = stationsList.map((st) => {
         const found = liveResStats.byStation.find((s) => s.stationId === st.id);
+        const foundSubsidy =
+          (found?._sum as { platformFundedDiscount?: number | null } | undefined)?.platformFundedDiscount || 0;
         return {
           stationId: st.id,
           stationName: st.name,
           stationType: st.stationType,
           reservationCount: found?._count._all || 0,
           totalHours: found?._sum.totalHours || 0,
-          revenue: found?._sum.totalPrice || 0,
+          revenue: (found?._sum.totalPrice || 0) + foundSubsidy,
         };
       });
 
@@ -260,8 +274,9 @@ export const AnalyticsStation = {
     const refundsForPrimary = stats.refunds.filter((r) => r.currency === primaryCurrency);
     const totalRefunded = refundsForPrimary.reduce((acc, r) => acc + (r._sum.amount || 0), 0);
     const netCollected = grossCollected - totalRefunded;
+    const platformFundedSubsidy = discountBreakdown?.platformFunded || 0;
 
-    const recognizedRevenue = Math.max(0, netCollected);
+    const recognizedRevenue = Math.max(0, netCollected + platformFundedSubsidy);
 
     // Expenses & Profitability (with safe fallbacks for unit test mocks)
     const approvedExpensesAmount = expenses?.totalAmount || 0;

@@ -100,13 +100,13 @@ export const AnalyticsRepo = {
         by: ['status'],
         where: { gamingCenterId, startTime: { gte: dayStart, lte: dayEnd } },
         _count: { _all: true },
-        _sum: { totalPrice: true, totalHours: true },
+        _sum: { totalPrice: true, platformFundedDiscount: true, totalHours: true },
       }),
       prisma.reservation.groupBy({
         by: ['stationId'],
         where: { gamingCenterId, startTime: { gte: dayStart, lte: dayEnd } },
         _count: { _all: true },
-        _sum: { totalPrice: true, totalHours: true },
+        _sum: { totalPrice: true, platformFundedDiscount: true, totalHours: true },
       }),
       prisma.reservation.count({
         where: { gamingCenterId, startTime: { gte: dayStart, lte: dayEnd } },
@@ -345,7 +345,7 @@ export const AnalyticsRepo = {
         COUNT(*)::int AS "total",
         COUNT(*) FILTER (WHERE "status" = 'COMPLETED')::int AS "completed",
         COUNT(*) FILTER (WHERE "status" = 'CANCELED')::int AS "canceled",
-        COALESCE(SUM("totalPrice") FILTER (WHERE "status" = 'COMPLETED'), 0)::float8 AS "revenue"
+        COALESCE(SUM("totalPrice" + COALESCE("platformFundedDiscount", 0)) FILTER (WHERE "status" = 'COMPLETED'), 0)::float8 AS "revenue"
       FROM "Reservation"
       WHERE "gamingCenterId" = ${gamingCenterId}
         AND "startTime" >= ${dayStart}
@@ -515,7 +515,7 @@ export const AnalyticsRepo = {
         by: ['status'],
         where: { gamingCenterId, startTime: { gte: dayStart, lte: dayEnd } },
         _count: { _all: true },
-        _sum: { totalPrice: true },
+        _sum: { totalPrice: true, platformFundedDiscount: true },
       }),
       prisma.payment.aggregate({
         where: { gamingCenterId, status: 'PAID', paidAt: { gte: dayStart, lte: dayEnd } },
@@ -526,6 +526,10 @@ export const AnalyticsRepo = {
     const totalReservations = reservationStats.reduce((sum, s) => sum + s._count._all, 0);
     const completedStats = reservationStats.find((s) => s.status === 'COMPLETED');
     const canceledStats = reservationStats.find((s) => s.status === 'CANCELED');
+    const completedPlatformSubsidy =
+      (completedStats?._sum as { platformFundedDiscount?: number | null } | undefined)?.platformFundedDiscount || 0;
+    const completedRevenue = (completedStats?._sum.totalPrice || 0) + completedPlatformSubsidy;
+    const realizedCash = (realizedCashStats._sum.amount || 0) + completedPlatformSubsidy;
 
     await prisma.gamingCenterAnalytics.upsert({
       where: { gamingCenterId_date: { gamingCenterId, date: new Date(dateStr) } },
@@ -535,15 +539,15 @@ export const AnalyticsRepo = {
         totalReservations,
         completedReservations: completedStats?._count._all || 0,
         canceledReservations: canceledStats?._count._all || 0,
-        revenue: completedStats?._sum.totalPrice || 0,
-        realizedCash: realizedCashStats._sum.amount || 0,
+        revenue: completedRevenue,
+        realizedCash,
       },
       update: {
         totalReservations,
         completedReservations: completedStats?._count._all || 0,
         canceledReservations: canceledStats?._count._all || 0,
-        revenue: completedStats?._sum.totalPrice || 0,
-        realizedCash: realizedCashStats._sum.amount || 0,
+        revenue: completedRevenue,
+        realizedCash,
         updatedAt: new Date(),
       },
     });
@@ -565,7 +569,7 @@ export const AnalyticsRepo = {
           startTime: { gte: dayStart, lte: dayEnd },
         },
         _count: { _all: true },
-        _sum: { totalPrice: true },
+        _sum: { totalPrice: true, platformFundedDiscount: true },
       }),
       prisma.rating.aggregate({
         where: {
@@ -581,6 +585,10 @@ export const AnalyticsRepo = {
       }),
     ]);
 
+    const staffRevenue =
+      (reservationStats._sum.totalPrice || 0) +
+      ((reservationStats._sum as { platformFundedDiscount?: number | null } | undefined)?.platformFundedDiscount || 0);
+
     await prisma.staffAnalytics.upsert({
       where: {
         gamingCenterId_staffId_date: {
@@ -594,13 +602,13 @@ export const AnalyticsRepo = {
         staffId,
         date: new Date(dateStr),
         completedReservations: reservationStats._count._all || 0,
-        revenue: reservationStats._sum.totalPrice || 0,
+        revenue: staffRevenue,
         totalRating: reviewStats._sum.rating || 0,
         ratingCount: reviewStats._count._all || 0,
       },
       update: {
         completedReservations: reservationStats._count._all || 0,
-        revenue: reservationStats._sum.totalPrice || 0,
+        revenue: staffRevenue,
         totalRating: reviewStats._sum.rating || 0,
         ratingCount: reviewStats._count._all || 0,
         updatedAt: new Date(),
@@ -623,8 +631,12 @@ export const AnalyticsRepo = {
         startTime: { gte: dayStart, lte: dayEnd },
       },
       _count: { _all: true },
-      _sum: { totalPrice: true },
+      _sum: { totalPrice: true, platformFundedDiscount: true },
     });
+
+    const stationRevenue =
+      (stats._sum.totalPrice || 0) +
+      ((stats._sum as { platformFundedDiscount?: number | null } | undefined)?.platformFundedDiscount || 0);
 
     await prisma.stationAnalytics.upsert({
       where: {
@@ -639,11 +651,11 @@ export const AnalyticsRepo = {
         stationId,
         date: new Date(dateStr),
         completedReservations: stats._count._all || 0,
-        revenue: stats._sum.totalPrice || 0,
+        revenue: stationRevenue,
       },
       update: {
         completedReservations: stats._count._all || 0,
-        revenue: stats._sum.totalPrice || 0,
+        revenue: stationRevenue,
         updatedAt: new Date(),
       },
     });
