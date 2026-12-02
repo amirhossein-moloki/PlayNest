@@ -254,12 +254,13 @@ export const platformAdminDashboardTemplate = () => `<!DOCTYPE html>
             <th>City</th>
             <th>Stations</th>
             <th>Staff</th>
+            <th>امتیاز سایرا</th>
             <th>Status</th>
             <th>Actions</th>
           </tr>
         </thead>
         <tbody id="centers-table-body">
-          <tr><td colspan="7">Loading gaming centers...</td></tr>
+          <tr><td colspan="8">Loading gaming centers...</td></tr>
         </tbody>
       </table>
     </div>
@@ -881,6 +882,57 @@ export const platformAdminDashboardTemplate = () => `<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- Sayra Baseline Rating Modal (Create / Edit / Delete) -->
+  <div id="sayraRatingModal" class="auth-overlay" style="display: none;">
+    <div class="auth-card" style="max-width: 500px;">
+      <h2><i class="fa-solid fa-star" style="color: #f59e0b;"></i> امتیاز کارشناسی سایرا</h2>
+      <p id="sayraRatingCenterName" style="font-weight: 600; margin-bottom: 12px;"></p>
+      <div id="sayraRatingError" class="auth-error"></div>
+      <form id="sayraRatingForm" onsubmit="submitSayraRating(event)">
+        <input type="hidden" id="sayraRatingCenterId" />
+        <div class="form-group">
+          <label for="sayraRatingInput">امتیاز سایرا (از ۱ تا ۵)</label>
+          <input type="number" id="sayraRatingInput" class="form-control" min="1" max="5" step="0.1" placeholder="مثلاً 4.5" required />
+        </div>
+        <div class="form-group">
+          <label for="sayraReviewCommentInput">توضیحات کارشناسی سایرا (اختیاری - حداکثر ۲۰۰۰ کاراکتر)</label>
+          <textarea id="sayraReviewCommentInput" class="form-control" rows="4" maxlength="2000" placeholder="ارزیابی کیفیت سیستم‌ها، فضا، نظم و سرویس‌دهی گیم‌نت..."></textarea>
+        </div>
+        <div style="display:flex; gap:10px; justify-content:space-between; align-items:center; margin-top:16px; flex-wrap:wrap;">
+          <button type="button" id="deleteSayraRatingBtn" class="btn btn-danger" style="display:none;" onclick="deleteSayraRating()"><i class="fa-solid fa-trash"></i> حذف امتیاز سایرا</button>
+          <div style="display:flex; gap:10px; margin-inline-start:auto;">
+            <button type="button" class="btn btn-secondary" onclick="closeSayraRatingModal()">انصراف</button>
+            <button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> ذخیره امتیاز</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Approve Verification Modal (with optional Sayra Baseline Rating) -->
+  <div id="approveVerificationModal" class="auth-overlay" style="display: none;">
+    <div class="auth-card" style="max-width: 500px;">
+      <h2><i class="fa-solid fa-check-circle" style="color: var(--success);"></i> تایید احراز هویت گیم‌نت</h2>
+      <p>در صورت تمایل می‌توانید همزمان امتیاز اولیه کارشناسی سایرا را ثبت کنید (یا خالی بگذارید).</p>
+      <div id="approveVerificationError" class="auth-error"></div>
+      <form id="approveVerificationForm" onsubmit="submitApproveVerification(event)">
+        <input type="hidden" id="approveVerificationId" />
+        <div class="form-group">
+          <label for="approveVerifSayraRating">امتیاز اولیه سایرا (اختیاری، ۱ تا ۵)</label>
+          <input type="number" id="approveVerifSayraRating" class="form-control" min="1" max="5" step="0.1" placeholder="مثلاً 4.5" />
+        </div>
+        <div class="form-group">
+          <label for="approveVerifSayraComment">توضیحات کارشناسی سایرا (اختیاری)</label>
+          <textarea id="approveVerifSayraComment" class="form-control" rows="3" maxlength="2000" placeholder="نظر کارشناس درباره کیفیت تجهیزات و محیط گیم‌نت..."></textarea>
+        </div>
+        <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:16px;">
+          <button type="button" class="btn btn-secondary" onclick="closeApproveVerificationModal()">انصراف</button>
+          <button type="submit" class="btn btn-success"><i class="fa-solid fa-check"></i> تایید نهایی</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Platform Admin Authentication Modal (Mandatory 2FA SSR Flow) -->
   <div id="authOverlay" class="auth-overlay" style="display: none;">
     <div class="auth-card" style="max-width:480px;">
@@ -1218,31 +1270,142 @@ ${CLIENT_HTML_SANITIZE_HELPERS}
       }
     }
 
+    var centersById = {};
+
     function renderCentersTable(centers) {
       var tbody = document.getElementById('centers-table-body');
+      centersById = {};
       if (!centers || centers.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7">No gaming centers found.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8">No gaming centers found.</td></tr>';
         return;
       }
       tbody.innerHTML = centers.map(function(c) {
+        if (c && c.id) {
+          centersById[c.id] = c;
+        }
         var isAct = c.isActive !== false;
         var btnCls = isAct ? 'btn-success' : 'btn-danger';
         var btnTxt = isAct ? 'ACTIVE' : 'INACTIVE';
         var safeId = encodeURIComponent(c.id || '');
         var safeSlug = encodeURIComponent(c.slug || '');
+        var sayraHtml = '<span style="color:var(--text-muted); font-size:12px;">ثبت نشده</span>';
+        if (typeof c.sayraRating === 'number' && !isNaN(c.sayraRating)) {
+          sayraHtml = '<span class="badge badge-warning" style="background:rgba(245,158,11,0.18); color:#fbbf24;"><i class="fa-solid fa-star"></i> ' + escapeHtml(String(c.sayraRating)) + '</span>';
+          if (c.sayraReviewComment) {
+            var preview = String(c.sayraReviewComment).slice(0, 60) + (String(c.sayraReviewComment).length > 60 ? '...' : '');
+            sayraHtml += '<div style="font-size:11px; color:var(--text-muted); margin-top:4px; max-width:200px;">' + escapeHtml(preview) + '</div>';
+          }
+        }
         return '<tr>' +
           '<td><strong>' + escapeHtml(c.name) + '</strong></td>' +
           '<td><code>' + escapeHtml(c.slug) + '</code></td>' +
-          '<td>' + escapeHtml(c.city || '-') + '</td>' +
+          '<td>' + escapeHtml(c.city || (c.address && c.address.city) || '-') + '</td>' +
           '<td>' + escapeHtml(c._count && c._count.stations ? c._count.stations : 0) + '</td>' +
           '<td>' + escapeHtml(c._count && c._count.users ? c._count.users : 0) + '</td>' +
+          '<td>' + sayraHtml + '</td>' +
           '<td><button class="btn btn-sm ' + btnCls + '" onclick="toggleCenterStatus(\\'' + escapeJsArg(c.id) + '\\', ' + isAct + ')">' + btnTxt + '</button></td>' +
-          '<td><div style="display:flex; gap:6px;">' +
+          '<td><div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+            '<button class="btn btn-primary btn-sm" onclick="openSayraRatingModal(\\'' + escapeJsArg(c.id) + '\\')"><i class="fa-solid fa-star"></i> امتیاز سایرا</button>' +
             '<a href="/api/v1/admin/gamingCenters/' + safeId + '/dashboard" target="_blank" class="btn btn-secondary btn-sm"><i class="fa-solid fa-arrow-up-right-from-square"></i> Center View</a>' +
             '<a href="/public/gamingCenters/' + safeSlug + '" target="_blank" class="btn btn-secondary btn-sm"><i class="fa-solid fa-globe"></i> Website</a>' +
           '</div></td>' +
         '</tr>';
       }).join('');
+    }
+
+    function openSayraRatingModal(centerId) {
+      var center = centersById[centerId] || { id: centerId, name: centerId };
+      document.getElementById('sayraRatingCenterId').value = centerId;
+      document.getElementById('sayraRatingCenterName').textContent = center.name || centerId;
+      var ratingInput = document.getElementById('sayraRatingInput');
+      var commentInput = document.getElementById('sayraReviewCommentInput');
+      var deleteBtn = document.getElementById('deleteSayraRatingBtn');
+      var errEl = document.getElementById('sayraRatingError');
+      errEl.style.display = 'none';
+      errEl.textContent = '';
+
+      if (typeof center.sayraRating === 'number' && !isNaN(center.sayraRating)) {
+        ratingInput.value = String(center.sayraRating);
+        deleteBtn.style.display = 'inline-flex';
+      } else {
+        ratingInput.value = '';
+        deleteBtn.style.display = 'none';
+      }
+      commentInput.value = center.sayraReviewComment ? String(center.sayraReviewComment) : '';
+      document.getElementById('sayraRatingModal').style.display = 'flex';
+    }
+
+    function closeSayraRatingModal() {
+      document.getElementById('sayraRatingModal').style.display = 'none';
+    }
+
+    async function submitSayraRating(event) {
+      event.preventDefault();
+      var centerId = document.getElementById('sayraRatingCenterId').value;
+      var rawRating = document.getElementById('sayraRatingInput').value;
+      var comment = document.getElementById('sayraReviewCommentInput').value.trim();
+      var errEl = document.getElementById('sayraRatingError');
+      errEl.style.display = 'none';
+
+      var numericRating = Number(rawRating);
+      if (!isFinite(numericRating) || numericRating < 1 || numericRating > 5) {
+        errEl.textContent = 'امتیاز سایرا باید عددی بین ۱ تا ۵ باشد.';
+        errEl.style.display = 'block';
+        return;
+      }
+
+      try {
+        var res = await fetch('/api/v1/platform-admin/gaming-centers/' + encodeURIComponent(centerId), {
+          method: 'PATCH',
+          headers: headers(),
+          body: JSON.stringify({
+            sayraRating: numericRating,
+            sayraReviewComment: comment ? comment : null
+          })
+        });
+        var data = await res.json().catch(function() { return {}; });
+        if (!res.ok) {
+          errEl.textContent = (data && data.error && data.error.message) || 'خطا در ذخیره امتیاز سایرا.';
+          errEl.style.display = 'block';
+          return;
+        }
+        showToast('امتیاز سایرا با موفقیت ذخیره شد.');
+        closeSayraRatingModal();
+        loadCenters();
+      } catch (err) {
+        errEl.textContent = 'خطای ارتباط با سرور.';
+        errEl.style.display = 'block';
+      }
+    }
+
+    async function deleteSayraRating() {
+      var centerId = document.getElementById('sayraRatingCenterId').value;
+      if (!centerId || !confirm('آیا از حذف امتیاز کارشناسی سایرا و توضیحات آن اطمینان دارید؟')) return;
+      var errEl = document.getElementById('sayraRatingError');
+      errEl.style.display = 'none';
+
+      try {
+        var res = await fetch('/api/v1/platform-admin/gaming-centers/' + encodeURIComponent(centerId), {
+          method: 'PATCH',
+          headers: headers(),
+          body: JSON.stringify({
+            sayraRating: null,
+            sayraReviewComment: null
+          })
+        });
+        var data = await res.json().catch(function() { return {}; });
+        if (!res.ok) {
+          errEl.textContent = (data && data.error && data.error.message) || 'خطا در حذف امتیاز سایرا.';
+          errEl.style.display = 'block';
+          return;
+        }
+        showToast('امتیاز سایرا با موفقیت حذف شد.');
+        closeSayraRatingModal();
+        loadCenters();
+      } catch (err) {
+        errEl.textContent = 'خطای ارتباط با سرور.';
+        errEl.style.display = 'block';
+      }
     }
 
     async function loadCenters() {
@@ -1321,11 +1484,62 @@ ${CLIENT_HTML_SANITIZE_HELPERS}
       } catch (e) { console.error(e); }
     }
 
-    async function approveVerification(id) {
-      if (!confirm('آیا از تایید احراز هویت این گیم‌نت اطمینان دارید؟')) return;
-      var res = await fetch('/api/v1/platform-admin/verifications/' + id + '/approve', { method: 'POST', headers: headers() });
-      if (res.ok) { showToast('احراز هویت با موفقیت تایید شد.'); loadVerifications(); }
-      else { showToast('خطا در تایید احراز هویت.'); }
+    function approveVerification(id) {
+      document.getElementById('approveVerificationId').value = id;
+      document.getElementById('approveVerifSayraRating').value = '';
+      document.getElementById('approveVerifSayraComment').value = '';
+      var errEl = document.getElementById('approveVerificationError');
+      errEl.style.display = 'none';
+      errEl.textContent = '';
+      document.getElementById('approveVerificationModal').style.display = 'flex';
+    }
+
+    function closeApproveVerificationModal() {
+      document.getElementById('approveVerificationModal').style.display = 'none';
+    }
+
+    async function submitApproveVerification(event) {
+      event.preventDefault();
+      var id = document.getElementById('approveVerificationId').value;
+      var rawRating = document.getElementById('approveVerifSayraRating').value.trim();
+      var comment = document.getElementById('approveVerifSayraComment').value.trim();
+      var errEl = document.getElementById('approveVerificationError');
+      errEl.style.display = 'none';
+
+      var payload = {};
+      if (rawRating !== '') {
+        var numericRating = Number(rawRating);
+        if (!isFinite(numericRating) || numericRating < 1 || numericRating > 5) {
+          errEl.textContent = 'امتیاز سایرا باید عددی بین ۱ تا ۵ باشد.';
+          errEl.style.display = 'block';
+          return;
+        }
+        payload.sayraRating = numericRating;
+      }
+      if (comment !== '') {
+        payload.sayraReviewComment = comment;
+      }
+
+      try {
+        var res = await fetch('/api/v1/platform-admin/verifications/' + encodeURIComponent(id) + '/approve', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          showToast('احراز هویت با موفقیت تایید شد.');
+          closeApproveVerificationModal();
+          loadVerifications();
+          loadCenters();
+        } else {
+          var data = await res.json().catch(function() { return {}; });
+          errEl.textContent = (data && data.error && data.error.message) || 'خطا در تایید احراز هویت.';
+          errEl.style.display = 'block';
+        }
+      } catch (err) {
+        errEl.textContent = 'خطای ارتباط با سرور.';
+        errEl.style.display = 'block';
+      }
     }
 
     async function rejectVerification(id) {

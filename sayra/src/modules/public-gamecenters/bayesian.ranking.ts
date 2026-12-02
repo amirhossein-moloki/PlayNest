@@ -17,6 +17,21 @@ export interface EffectiveCenterRatingResult {
   sayraWeight: number;
 }
 
+export interface DisplayCenterRatingResult extends EffectiveCenterRatingResult {
+  displayRating: number;
+  validReviewsCount: number;
+  hasSayraRating: boolean;
+}
+
+export function isValidSayraRating(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 1 &&
+    value <= 5
+  );
+}
+
 /**
  * Computes the effective rating of a gaming center incorporating Sayra's official baseline rating:
  * - When valid user reviews >= 50 (or no valid Sayra rating exists): 100% user average (0 if v == 0).
@@ -30,11 +45,7 @@ export function computeEffectiveCenterRating(params: {
 }): EffectiveCenterRatingResult {
   const v = Math.max(0, params.validReviewsCount);
   const userAverage = v > 0 ? params.sumRatings / v : 0;
-  const hasSayraRating =
-    typeof params.sayraRating === 'number' &&
-    Number.isFinite(params.sayraRating) &&
-    params.sayraRating >= 1 &&
-    params.sayraRating <= 5;
+  const hasSayraRating = isValidSayraRating(params.sayraRating);
 
   if (!hasSayraRating || v >= SAYRA_RATING_CUTOFF_REVIEWS) {
     return {
@@ -60,6 +71,60 @@ export function computeEffectiveCenterRating(params: {
     userAverage,
     isSayraActive: true,
     sayraWeight: SAYRA_RATING_WEIGHT,
+  };
+}
+
+/**
+ * Single shared source of truth for displaying a gaming center's rating across
+ * List, Details, Map, Search, Rankings, and Public Reviews.
+ */
+export function computeDisplayCenterRating(params: {
+  sumRatings?: number | null;
+  userAverage?: number | null;
+  validReviewsCount?: number | null;
+  sayraRating?: number | null;
+}): DisplayCenterRatingResult {
+  const v =
+    typeof params.validReviewsCount === 'number' &&
+    Number.isFinite(params.validReviewsCount) &&
+    params.validReviewsCount > 0
+      ? Math.floor(params.validReviewsCount)
+      : 0;
+
+  let resolvedSum = 0;
+  if (v > 0) {
+    if (
+      typeof params.sumRatings === 'number' &&
+      Number.isFinite(params.sumRatings) &&
+      params.sumRatings > 0
+    ) {
+      resolvedSum = Math.min(params.sumRatings, v * 5);
+    } else if (
+      typeof params.userAverage === 'number' &&
+      Number.isFinite(params.userAverage) &&
+      params.userAverage > 0
+    ) {
+      resolvedSum = Math.min(5, params.userAverage) * v;
+    }
+  }
+
+  const validSayra = isValidSayraRating(params.sayraRating) ? params.sayraRating : null;
+  const effective = computeEffectiveCenterRating({
+    sumRatings: resolvedSum,
+    validReviewsCount: v,
+    sayraRating: validSayra,
+  });
+
+  const displayRating =
+    effective.effectiveAverage > 0
+      ? roundTo2(Math.min(5, Math.max(0, effective.effectiveAverage)))
+      : 0;
+
+  return {
+    ...effective,
+    displayRating,
+    validReviewsCount: v,
+    hasSayraRating: validSayra !== null,
   };
 }
 
@@ -200,13 +265,15 @@ export function rankPublicGameCenters<TDto>(
   const newlyRegisteredPool: ScoredCandidate[] = [];
 
   for (const candidate of activeApproved) {
-    const v = Math.max(0, candidate.ratingStats.validReviewsCount);
-    const { effectiveAverage: exactR } = computeEffectiveCenterRating({
-      sumRatings: candidate.ratingStats.sumRatings,
+    const {
+      effectiveAverage: exactR,
+      displayRating: rawAverageR,
       validReviewsCount: v,
+    } = computeDisplayCenterRating({
+      sumRatings: candidate.ratingStats.sumRatings,
+      validReviewsCount: candidate.ratingStats.validReviewsCount,
       sayraRating: candidate.ratingStats.sayraRating,
     });
-    const rawAverageR = exactR > 0 ? roundTo2(exactR) : 0;
     const bayesianScore = computeBayesianScore(exactR, v, m, globalAverageC);
     const isEligible = v > 0 && v >= minReviews;
 

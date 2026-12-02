@@ -39,6 +39,9 @@ export interface GamingCenterListItem {
   hourlyRate: number;
   raiting: number;
   rating?: number;
+  sayraRating?: number | null;
+  sayraReviewComment?: string | null;
+  sayraRatedAt?: Date | string | null;
   comment_count: number;
   createdAt: Date | string;
   updatedAt: Date | string;

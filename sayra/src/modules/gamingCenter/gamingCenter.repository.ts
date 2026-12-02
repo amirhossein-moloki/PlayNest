@@ -15,7 +15,7 @@ import {
 } from '../../common/utils/searchText';
 import { resolveMatchingGames } from '../search/gameIndex.service';
 import { resolveCenterGameStations } from '../search/search.service';
-import { computeBayesianScore, computeGlobalAverageC } from '../public-gamecenters/bayesian.ranking';
+import { computeBayesianScore, computeDisplayCenterRating, computeGlobalAverageC } from '../public-gamecenters/bayesian.ranking';
 import { env } from '../../config/env';
 
 export function checkIsOpen(
@@ -304,7 +304,9 @@ export function transformGamingCenter(
     coverImageUrl?: string | null;
     lowestStationPrice?: number | null;
     ratingSummary?: {
-      avgRating: number;
+      sumRatings?: number;
+      userAverage?: number;
+      avgRating?: number;
       count: number;
       commentCount: number;
     };
@@ -352,24 +354,41 @@ export function transformGamingCenter(
     hasXbox = true;
   }
 
-  // Calculate rating and comment count (prefer pre-aggregated SQL summary when provided)
+  // Calculate rating and comment count using the unified Sayra baseline + user rating logic
   let count = 0;
-  let avgRating = 0;
   let commentCount = 0;
+  let ratingResult: ReturnType<typeof computeDisplayCenterRating>;
 
   if (extraData?.ratingSummary) {
     count = extraData.ratingSummary.count;
-    avgRating = extraData.ratingSummary.avgRating;
     commentCount = extraData.ratingSummary.commentCount;
+    ratingResult = computeDisplayCenterRating({
+      sumRatings: extraData.ratingSummary.sumRatings,
+      userAverage: extraData.ratingSummary.userAverage ?? extraData.ratingSummary.avgRating,
+      validReviewsCount: count,
+      sayraRating: gc.sayraRating,
+    });
   } else {
-    const publishedRatings = ratings.filter((r) => r.status === 'PUBLISHED');
+    const publishedRatings = ratings.filter(
+      (r) =>
+        r.status === 'PUBLISHED' &&
+        typeof r.rating === 'number' &&
+        Number.isFinite(r.rating) &&
+        r.rating >= 1 &&
+        r.rating <= 5 &&
+        (!(r as { reservation?: { status?: string } | null }).reservation ||
+          (r as { reservation?: { status?: string } | null }).reservation?.status === 'COMPLETED')
+    );
     count = publishedRatings.length;
-    if (count > 0) {
-      const sum = publishedRatings.reduce((acc, curr) => acc + curr.rating, 0);
-      avgRating = Math.round((sum / count) * 10) / 10;
-    }
+    const sum = publishedRatings.reduce((acc, curr) => acc + curr.rating, 0);
     commentCount = publishedRatings.filter((r) => r.comment && r.comment.trim().length > 0).length;
+    ratingResult = computeDisplayCenterRating({
+      sumRatings: sum,
+      validReviewsCount: count,
+      sayraRating: gc.sayraRating,
+    });
   }
+  const avgRating = ratingResult.displayRating;
 
   const openStatus = evaluateCenterOpenStatus({
     openingTime: gc.openingTime,
@@ -450,6 +469,9 @@ export function transformGamingCenter(
     hourlyRate: effectiveHourlyRate,
     raiting: avgRating,
     rating: avgRating,
+    sayraRating: typeof gc.sayraRating === 'number' ? gc.sayraRating : null,
+    sayraReviewComment: typeof gc.sayraReviewComment === 'string' ? gc.sayraReviewComment : null,
+    sayraRatedAt: gc.sayraRatedAt ?? null,
     comment_count: commentCount > 0 ? commentCount : count,
     createdAt: gc.createdAt,
     updatedAt: gc.updatedAt,
@@ -662,7 +684,15 @@ export const gamingCenterRepository = {
         return null;
       }
 
-      let ratingSummary: { avgRating: number; count: number; commentCount: number } | undefined;
+      let ratingSummary:
+        | {
+            sumRatings?: number;
+            userAverage?: number;
+            avgRating?: number;
+            count: number;
+            commentCount: number;
+          }
+        | undefined;
       const rawRatings = (gc as GamingCenterWithRelations).ratings;
       if (!Array.isArray(rawRatings) && typeof prisma.rating?.aggregate === 'function') {
         try {
@@ -670,6 +700,11 @@ export const gamingCenterRepository = {
             where: {
               gamingCenterId: gc.id,
               status: 'PUBLISHED',
+              reservation: { status: 'COMPLETED' },
+              rating: { gte: 1, lte: 5 },
+            },
+            _sum: {
+              rating: true,
             },
             _avg: {
               rating: true,
@@ -682,9 +717,14 @@ export const gamingCenterRepository = {
           if (agg && agg._count) {
             const totalRatings = agg._count._all ?? 0;
             const rawAvg = agg._avg?.rating;
-            const avgRating = typeof rawAvg === 'number' ? Math.round(rawAvg * 10) / 10 : 0;
+            const rawSum = agg._sum?.rating;
             const commentCount = agg._count.comment ?? totalRatings;
-            ratingSummary = { avgRating, count: totalRatings, commentCount };
+            ratingSummary = {
+              ...(typeof rawSum === 'number' ? { sumRatings: rawSum } : {}),
+              userAverage: typeof rawAvg === 'number' ? rawAvg : 0,
+              count: totalRatings,
+              commentCount,
+            };
           }
         } catch {
           // Fallback cleanly in partial unit test mocks
@@ -1152,7 +1192,10 @@ export const gamingCenterRepository = {
     let hasGroupResults = false;
     const minPricesMap = new Map<string, number>();
 
-    const ratingsSummaryMap = new Map<string, { avgRating: number; count: number; commentCount: number }>();
+    const ratingsSummaryMap = new Map<
+      string,
+      { sumRatings?: number; userAverage: number; count: number; commentCount: number }
+    >();
     const ratingAggregateForBayesian = new Map<string, { sumRatings: number; validReviewsCount: number; latestReviewAt: Date | null }>();
     let hasRatingGroupResults = false;
 
@@ -1193,6 +1236,10 @@ export const gamingCenterRepository = {
               gamingCenterId: { in: centerIds },
               status: 'PUBLISHED',
               reservation: { status: 'COMPLETED' },
+              rating: { gte: 1, lte: 5 },
+            },
+            _sum: {
+              rating: true,
             },
             _avg: {
               rating: true,
@@ -1225,15 +1272,18 @@ export const gamingCenterRepository = {
       for (const item of ratingGroupRes) {
         const totalRatings = item._count?._all ?? 0;
         const rawAvg = item._avg?.rating;
-        const avgRating = typeof rawAvg === 'number' ? Math.round(rawAvg * 10) / 10 : 0;
+        const rawSum = (item as { _sum?: { rating?: number | null } })._sum?.rating;
+        const userAverage = typeof rawAvg === 'number' ? rawAvg : 0;
+        const sumRatings = typeof rawSum === 'number' ? rawSum : userAverage * totalRatings;
         const commentCount = item._count?.comment ?? totalRatings;
         ratingsSummaryMap.set(item.gamingCenterId, {
-          avgRating,
+          sumRatings,
+          userAverage,
           count: totalRatings,
           commentCount,
         });
         ratingAggregateForBayesian.set(item.gamingCenterId, {
-          sumRatings: (typeof rawAvg === 'number' ? rawAvg : 0) * totalRatings,
+          sumRatings,
           validReviewsCount: totalRatings,
           latestReviewAt: null,
         });
@@ -1269,12 +1319,36 @@ export const gamingCenterRepository = {
       const rawRatings = typedGc.ratings;
       const ratingSummary =
         hasRatingGroupResults && !Array.isArray(rawRatings)
-          ? (ratingsSummaryMap.get(gc.id) ?? { avgRating: 0, count: 0, commentCount: 0 })
+          ? (ratingsSummaryMap.get(gc.id) ?? { sumRatings: 0, userAverage: 0, count: 0, commentCount: 0 })
           : undefined;
       const dto = transformGamingCenter(typedGc, deviceCounts, {
         lowestStationPrice,
         ...(ratingSummary ? { ratingSummary } : {}),
       });
+
+      const aggSummary = ratingSummary
+        ? computeDisplayCenterRating({
+            sumRatings: ratingSummary.sumRatings,
+            userAverage: ratingSummary.userAverage,
+            validReviewsCount: ratingSummary.count,
+            sayraRating: typedGc.sayraRating,
+          })
+        : (() => {
+            const validList = (Array.isArray(rawRatings) ? rawRatings : []).filter(
+              (r) =>
+                r.status === 'PUBLISHED' &&
+                typeof r.rating === 'number' &&
+                Number.isFinite(r.rating) &&
+                r.rating >= 1 &&
+                r.rating <= 5
+            );
+            const sum = validList.reduce((acc, r) => acc + r.rating, 0);
+            return computeDisplayCenterRating({
+              sumRatings: sum,
+              validReviewsCount: validList.length,
+              sayraRating: typedGc.sayraRating,
+            });
+          })();
 
       const primaryAddress =
         (typedGc.addresses || []).find((a) => a.isPrimary) ?? (typedGc.addresses || [])[0] ?? null;
@@ -1291,7 +1365,13 @@ export const gamingCenterRepository = {
             )
           : null;
 
-      return { raw: typedGc, dto, distanceKm };
+      return {
+        raw: typedGc,
+        dto,
+        distanceKm,
+        effectiveAverage: aggSummary.effectiveAverage,
+        validReviewsCount: aggSummary.validReviewsCount,
+      };
     });
 
     if (needsPostDbEvaluation) {
@@ -1376,17 +1456,15 @@ export const gamingCenterRepository = {
         );
       } else if (sortBy === 'bayesian') {
         enrichedEntries.sort((a, b) => {
-          const aAgg = ratingAggregateForBayesian.get(a.dto.id);
-          const bAgg = ratingAggregateForBayesian.get(b.dto.id);
           const aScore = computeBayesianScore(
-            a.dto.rating ?? 0,
-            aAgg?.validReviewsCount ?? 0,
+            a.effectiveAverage,
+            a.validReviewsCount,
             env.RANKING_BAYESIAN_M,
             globalAverageC
           );
           const bScore = computeBayesianScore(
-            b.dto.rating ?? 0,
-            bAgg?.validReviewsCount ?? 0,
+            b.effectiveAverage,
+            b.validReviewsCount,
             env.RANKING_BAYESIAN_M,
             globalAverageC
           );

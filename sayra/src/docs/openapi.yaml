@@ -105,8 +105,8 @@ components:
           format: double
           minimum: 0
           maximum: 5
-          description: میانگین ستاره (امتیاز) گیمنت از ۰ تا ۵ (در صورت نبود امتیاز معتبر، ۰)
-          example: 4.6
+          description: میانگین نهایی امتیاز گیمنت از ۰ تا ۵ با لحاظ امتیاز کارشناسی سایرا (۰ نظر کاربر = ۱۰۰٪ سایرا، ۱ تا ۴۹ نظر = ۶۰٪ کاربران + ۴۰٪ سایرا، ۵۰+ نظر = ۱۰۰٪ کاربران؛ گردشده به ۲ رقم اعشار)
+          example: 4.66
         ratingCount:
           type: integer
           minimum: 0
@@ -2095,8 +2095,12 @@ components:
           type: string
         title:
           type: string
+        codeType:
+          type: string
+          enum: [PROMO_CODE, AUTOMATIC]
         code:
           type: string
+          nullable: true
         description:
           type: string
         discountType:
@@ -2119,6 +2123,16 @@ components:
           type: array
           items:
             type: string
+        applicableStationIds:
+          type: array
+          items:
+            type: string
+        targetType:
+          type: string
+          enum: [GAMING_CENTER, STATION]
+        targetId:
+          type: string
+          nullable: true
         targetAudience:
           type: string
           enum: [ALL_USERS, NEW_USERS, LOYAL_USERS, SPECIFIC_USERS]
@@ -2126,6 +2140,24 @@ components:
           type: array
           items:
             type: string
+        minCompletedReservations:
+          type: integer
+          minimum: 1
+          default: 1
+        applicableDaysOfWeek:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+        dailyStartTime:
+          type: string
+          nullable: true
+          example: '10:00'
+        dailyEndTime:
+          type: string
+          nullable: true
+          example: '14:00'
         totalUsageLimit:
           type: integer
         perUserUsageLimit:
@@ -2154,7 +2186,6 @@ components:
       type: object
       required:
       - title
-      - code
       - discountType
       - discountValue
       - startDate
@@ -2162,8 +2193,13 @@ components:
       properties:
         title:
           type: string
+        codeType:
+          type: string
+          enum: [PROMO_CODE, AUTOMATIC]
+          default: PROMO_CODE
         code:
           type: string
+          nullable: true
         description:
           type: string
         discountType:
@@ -2186,6 +2222,16 @@ components:
           type: array
           items:
             type: string
+        applicableStationIds:
+          type: array
+          items:
+            type: string
+        targetType:
+          type: string
+          enum: [GAMING_CENTER, STATION]
+        targetId:
+          type: string
+          nullable: true
         targetAudience:
           type: string
           enum: [ALL_USERS, NEW_USERS, LOYAL_USERS, SPECIFIC_USERS]
@@ -2193,6 +2239,24 @@ components:
           type: array
           items:
             type: string
+        minCompletedReservations:
+          type: integer
+          minimum: 1
+          default: 1
+        applicableDaysOfWeek:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+        dailyStartTime:
+          type: string
+          nullable: true
+          example: '10:00'
+        dailyEndTime:
+          type: string
+          nullable: true
+          example: '14:00'
         totalUsageLimit:
           type: integer
         perUserUsageLimit:
@@ -2211,8 +2275,12 @@ components:
       properties:
         title:
           type: string
+        codeType:
+          type: string
+          enum: [PROMO_CODE, AUTOMATIC]
         code:
           type: string
+          nullable: true
         description:
           type: string
         discountType:
@@ -2235,6 +2303,16 @@ components:
           type: array
           items:
             type: string
+        applicableStationIds:
+          type: array
+          items:
+            type: string
+        targetType:
+          type: string
+          enum: [GAMING_CENTER, STATION]
+        targetId:
+          type: string
+          nullable: true
         targetAudience:
           type: string
           enum: [ALL_USERS, NEW_USERS, LOYAL_USERS, SPECIFIC_USERS]
@@ -2242,6 +2320,24 @@ components:
           type: array
           items:
             type: string
+        minCompletedReservations:
+          type: integer
+          minimum: 1
+          default: 1
+        applicableDaysOfWeek:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+        dailyStartTime:
+          type: string
+          nullable: true
+          example: '10:00'
+        dailyEndTime:
+          type: string
+          nullable: true
+          example: '14:00'
         totalUsageLimit:
           type: integer
         perUserUsageLimit:
@@ -2654,8 +2750,6 @@ components:
           $ref: '#/components/schemas/PlatformAdmin'
         accessToken:
           type: string
-        refreshToken:
-          type: string
         sessionId:
           type: string
         usedRecoveryCode:
@@ -2667,8 +2761,7 @@ components:
           properties:
             accessToken:
               type: string
-            refreshToken:
-              type: string
+      description: Refresh token is delivered exclusively in the HttpOnly playnest_admin_refresh cookie and omitted from the JSON response.
     PlatformAdminAuthTokensResponse:
       $ref: '#/components/schemas/PlatformAdminLoginResponse'
     PlatformAdmin2faSetupRequest:
@@ -2794,16 +2887,12 @@ components:
           $ref: '#/components/schemas/PlatformAdmin'
         accessToken:
           type: string
-        refreshToken:
-          type: string
         sessionId:
           type: string
         tokens:
           type: object
           properties:
             accessToken:
-              type: string
-            refreshToken:
               type: string
         recoveryCodes:
           type: array
@@ -3193,6 +3282,21 @@ components:
           type: string
           nullable: true
           description: Primary cover image URL for the gaming center
+        sayraRating:
+          type: number
+          minimum: 1
+          maximum: 5
+          nullable: true
+        sayraReviewComment:
+          type: string
+          nullable: true
+        sayraRatedAt:
+          type: string
+          format: date-time
+          nullable: true
+        sayraRatedByAdminId:
+          type: string
+          nullable: true
         banner:
           type: string
           nullable: true
@@ -3264,10 +3368,10 @@ components:
           description: Current open/closed status according to working hours
         raiting:
           type: number
-          description: Average rating score (legacy typo field)
+          description: Effective display rating score (legacy typo alias for rating, incorporating Sayra baseline rating rounded to 2 decimals)
         rating:
           type: number
-          description: Average rating score
+          description: Effective display rating score from 0 to 5 incorporating Sayra baseline rating (100% Sayra at 0 user reviews, 60% user + 40% Sayra for 1-49 reviews, 100% user for >= 50 reviews, rounded to 2 decimals)
         comment_count:
           type: integer
           description: Number of reviews with comments
@@ -3855,7 +3959,18 @@ components:
         reservationId:
           type: string
         rating:
-          type: integer
+          type: number
+          minimum: 1
+          maximum: 5
+        isSayraOfficial:
+          type: boolean
+          description: True when this entry represents Sayra's official baseline rating
+        isActiveInScore:
+          type: boolean
+          description: True while valid user reviews are below 50
+        sayraWeight:
+          type: number
+          description: Weight of Sayra's rating in the center score (1 if 0 user reviews, 0.4 if 1..49, 0 if >= 50)
         comment:
           type: string
           nullable: true
@@ -4170,7 +4285,6 @@ components:
       required:
       - stationId
       - basePrice
-      - customerAccountId
       properties:
         stationId:
           type: string
@@ -4181,6 +4295,7 @@ components:
           format: date-time
         customerAccountId:
           type: string
+          description: Derived automatically for CUSTOMER callers; must match actor ID if supplied
         selectedDiscountId:
           type: string
           nullable: true
@@ -4204,6 +4319,8 @@ components:
           nullable: true
         ttlMinutes:
           type: integer
+          minimum: 1
+          maximum: 30
           default: 15
     ReserveDiscountResponse:
       type: object
@@ -5871,7 +5988,7 @@ paths:
   /gamingCenters/{gamingCenterId}/verification:
     post:
       summary: ثبت درخواست احراز هویت گیم‌نت (KYC)
-      description: ثبت اطلاعات هویتی و آپلود فایل پروانه کسب گیم‌نت (حداکثر ۵ مگابایت). تا زمان تایید درخواست توسط ادمین، گیم‌نت به صورت عمومی نمایش داده نمی‌شود.
+      description: ثبت اطلاعات هویتی و آپلود تصویر پروانه کسب گیم‌نت (فقط فرمت‌های JPEG، PNG یا WebP، حداکثر ۵ مگابایت، اعتبارسنجی و بازکدگذاری تصویری و ذخیره با هدر private, no-store). تا زمان تایید درخواست توسط ادمین، گیم‌نت به صورت عمومی نمایش داده نمی‌شود.
       tags:
       - GamingCenterVerification
       operationId: post_gamingCenters_gamingCenterId_verification
@@ -6533,10 +6650,11 @@ paths:
     post:
       operationId: verifyDirectPayment
       summary: Verify payment status and trigger hold conversion
-      description: Verifies payment with the provider on the backend and converts active BookingHold to confirmed/paid reservations.
+      description: Verifies payment with the stored authoritative provider on the backend (requires owner CUSTOMER, tenant staff/manager, or MFA-verified PLATFORM_ADMIN) and converts active BookingHold to confirmed/paid reservations.
       tags:
       - Payments
-      security: []
+      security:
+      - bearerAuth: []
       parameters:
       - name: paymentId
         in: path
@@ -6553,13 +6671,16 @@ paths:
               properties:
                 authority:
                   type: string
-                status:
-                  type: string
-                provider:
-                  type: string
+                  description: Optional provider authority token (must match stored providerPaymentId when already recorded)
       responses:
         '200':
-          description: Verification result and converted group reservation if applicable
+          description: Verification result and converted group reservation summary if applicable
+        '400':
+          description: Bad request or authority mismatch
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
 
@@ -6567,10 +6688,17 @@ paths:
     post:
       operationId: handleUniversalPaymentWebhook
       summary: Process universal payment gateway webhooks
-      description: Asynchronously receives payment events from gateways and safely triggers atomic conversion.
+      description: Asynchronously receives HMAC-SHA256 signed payment events from gateways (`X-Signature`) and safely triggers atomic conversion.
       tags:
       - Payments
       security: []
+      parameters:
+      - name: X-Signature
+        in: header
+        required: true
+        description: Lowercase hex HMAC-SHA256 digest of the raw request body keyed by PAYMENT_PROVIDER_WEBHOOK_SECRET
+        schema:
+          type: string
       requestBody:
         required: true
         content:
@@ -6585,6 +6713,10 @@ paths:
                   type: string
                 paymentId:
                   type: string
+                authority:
+                  type: string
+                provider:
+                  type: string
                 status:
                   type: string
                 refId:
@@ -6594,6 +6726,10 @@ paths:
       responses:
         '200':
           description: Webhook acknowledged
+        '400':
+          description: Invalid payload, provider mismatch, or amount mismatch
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
 
   /iran-calendar/days:
     get:
@@ -10868,18 +11004,21 @@ paths:
         description: Unified Persian/English search query (matches centers, locations, or catalog games & aliases)
         schema:
           type: string
+          maxLength: 120
       - name: search
         in: query
         required: false
         description: Alias for `q`
         schema:
           type: string
+          maxLength: 120
       - name: game
         in: query
         required: false
         description: Game title or alias (`FC 26`, `FIFA 26`, `فیفا ۲۶`, `GTA V`, `Valorant`)
         schema:
           type: string
+          maxLength: 120
       - name: gameId
         in: query
         required: false
@@ -11190,11 +11329,13 @@ paths:
         required: false
         schema:
           type: string
+          maxLength: 120
       - name: search
         in: query
         required: false
         schema:
           type: string
+          maxLength: 120
       - name: platform
         in: query
         required: false
@@ -11365,6 +11506,7 @@ paths:
   /public/gamingCenters/{gamingCenterSlug}/ratings:
     get:
       summary: List public ratings
+      description: Returns published customer ratings prepended with the official Sayra expert baseline rating entry (`isSayraOfficial: true`, `isActiveInScore`, `sayraWeight`) when configured.
       tags:
       - Public
       parameters:
@@ -11395,6 +11537,8 @@ paths:
       summary: Submit a review
       tags:
       - Public
+      security:
+      - bearerAuth: []
       parameters:
       - name: gamingCenterSlug
         in: path
@@ -11421,6 +11565,7 @@ paths:
                   maximum: 5
                 comment:
                   type: string
+                  maxLength: 1000
       responses:
         '201':
           description: Review submitted
@@ -11428,8 +11573,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
       operationId: post_public_gamingCenters_gamingCenterSlug_reservation_reservationId_ratings
-      description: Submit a review
+      description: Submit a review for a completed reservation (authenticated customer owner only)
   /gamingCenters/{gamingCenterId}/media/upload:
     post:
       summary: Upload an image
@@ -11471,8 +11622,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '400':
+          $ref: '#/components/responses/ValidationError'
       operationId: post_gamingCenters_gamingCenterId_media_upload
-      description: Upload an image
+      description: Upload and re-encode a raster image (JPEG, PNG, WebP, GIF, or AVIF). SVG and invalid image payloads are rejected with 400.
   /gamingCenters/{gamingCenterId}/customers:
     get:
       summary: List customers for a gamingCenter
@@ -12405,6 +12558,7 @@ paths:
                   maximum: 5
                 comment:
                   type: string
+                  maxLength: 1000
       responses:
         '201':
           description: Review submitted
@@ -12412,6 +12566,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '409':
+          $ref: '#/components/responses/ConflictError'
       operationId: post_customer_reservation_reservationId_ratings
       description: Submit a review (customer panel)
   /gamingCenters/{gamingCenterId}/staff:
@@ -12473,7 +12629,9 @@ paths:
                   type: string
                   enum:
                   - MANAGER
-                  - ADMIN
+                  - SUPERVISOR
+                  - STAFF
+                  description: Tenant staff roles only; ADMIN cannot be assigned via tenant endpoints
                 isPublic:
                   type: boolean
                 publicName:
@@ -12489,6 +12647,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
       operationId: post_gamingCenters_gamingCenterId_staff
       description: Add new staff member
   /gamingCenters/{gamingCenterId}/device-categories:
@@ -13251,7 +13411,7 @@ paths:
         '409':
           $ref: '#/components/responses/ConflictError'
       operationId: post_gamingCenters
-      description: Create a new gamingCenter
+      description: Create a new gamingCenter (requires MFA-verified PLATFORM_ADMIN)
   /gamingCenters/map:
     get:
       summary: List gaming center map markers for a selected city
@@ -13342,7 +13502,6 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
       operationId: get_auth_me
-      description: Get current user info
     patch:
       summary: Update authenticated user profile
       description: Allows the currently authenticated user to update their own profile information such as username, firstName, lastName, fullName, email, bio, publicName, avatarUrl, and isPublic. The user ID is strictly derived from the authentication context. Protected fields like role, ID, or password cannot be modified.
@@ -13746,7 +13905,7 @@ paths:
       description: Upload attachment (Customer)
   /support/tickets:
     get:
-      summary: List assigned tickets (Support)
+      summary: List assigned tickets (Platform Admin with 2FA)
       tags:
       - Support
       security:
@@ -13758,8 +13917,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Pagination'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
       operationId: get_support_tickets
-      description: List assigned tickets (Support)
+      description: List all platform support tickets (requires PLATFORM_ADMIN with verified TOTP MFA)
   /support/tickets/{ticketId}:
     get:
       summary: Get ticket details (Support)
@@ -13932,7 +14093,7 @@ paths:
       description: Add message to ticket (Support)
   /admin/tickets:
     get:
-      summary: List all tickets (Admin)
+      summary: List all tickets (Platform Admin with 2FA)
       tags:
       - Admin
       security:
@@ -13944,8 +14105,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Pagination'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
       operationId: get_admin_tickets
-      description: List all tickets (Admin)
+      description: List all support tickets (requires PLATFORM_ADMIN with verified TOTP MFA)
   /admin/tickets/statistics:
     get:
       summary: Get ticket statistics (Admin)
@@ -14112,6 +14275,8 @@ paths:
                     type: object
                     properties:
                       accessToken:
+                        type: string
+                      refreshToken:
                         type: string
         '401':
           $ref: '#/components/responses/UnauthorizedError'
@@ -14801,7 +14966,7 @@ paths:
   /auth/platform-admin/refresh:
     post:
       summary: Rotate and Refresh Platform Admin Session
-      description: Rotates the PlatformAdmin refresh token (body or HttpOnly cookie) and issues a new short-lived access token.
+      description: Rotates the PlatformAdmin refresh token (HttpOnly playnest_admin_refresh cookie or request body fallback), sets the new HttpOnly refresh cookie, and issues a new short-lived access token in JSON (omitting refreshToken from JSON body).
       tags:
       - Auth
       - PlatformAdmin
@@ -15388,6 +15553,17 @@ paths:
                     type: string
                 ownerId:
                   type: string
+                sayraRating:
+                  type: number
+                  minimum: 1
+                  maximum: 5
+                  nullable: true
+                  description: Official Sayra expert baseline rating (1 to 5). Pass null to remove the Sayra rating and clear expert review metadata.
+                sayraReviewComment:
+                  type: string
+                  maxLength: 2000
+                  nullable: true
+                  description: Official Sayra expert review comment (max 2000 chars). Cleared automatically when sayraRating is set to null.
       responses:
         '200':
           description: Gaming center updated successfully
@@ -15576,6 +15752,20 @@ paths:
         description: شناسه درخواست احراز هویت
         schema:
           type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sayraRating:
+                  type: number
+                  minimum: 1
+                  maximum: 5
+                sayraReviewComment:
+                  type: string
+                  maxLength: 2000
       responses:
         '200':
           description: درخواست با موفقیت تایید شد
@@ -16558,7 +16748,9 @@ paths:
                   type: string
                   enum:
                   - MANAGER
-                  - ADMIN
+                  - SUPERVISOR
+                  - STAFF
+                  description: Tenant staff roles only; ADMIN cannot be assigned via tenant endpoints
                 phone:
                   type: string
                 isActive:
@@ -16960,6 +17152,13 @@ paths:
                 isActive:
                   type: boolean
                   default: true
+                fundingSource:
+                  type: string
+                  enum:
+                  - MERCHANT_FUNDED
+                  - PLATFORM
+                  - CAMPAIGN_BUDGET
+                  description: Tenant managers may only create MERCHANT_FUNDED campaigns
       responses:
         '201':
           description: Campaign created
@@ -16969,6 +17168,8 @@ paths:
                 $ref: '#/components/schemas/Success'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
     get:
       summary: List discount campaigns
       description: List discount campaigns
@@ -17059,6 +17260,13 @@ paths:
                   type: string
                 isActive:
                   type: boolean
+                fundingSource:
+                  type: string
+                  enum:
+                  - MERCHANT_FUNDED
+                  - PLATFORM
+                  - CAMPAIGN_BUDGET
+                  description: Tenant managers cannot change campaign fundingSource away from MERCHANT_FUNDED or edit global campaigns
       responses:
         '200':
           description: Campaign updated
@@ -17066,6 +17274,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
   /gamingCenters/{gamingCenterId}/discounts/available:
     get:
       summary: Get all applicable and available discounts for a draft reservation
@@ -17172,10 +17384,12 @@ paths:
   /gamingCenters/{gamingCenterId}/discounts/reserve:
     post:
       summary: Temporarily hold/reserve a discount or voucher for checkout
-      description: Creates or attaches an idempotent RESERVED discount usage record with expiration
+      description: Creates or attaches an idempotent RESERVED discount usage record with expiration (1-30 minutes). Requires customer or tenant authentication.
       tags:
       - Discounts
       operationId: post_gamingCenters_gamingCenterId_discounts_reserve
+      security:
+      - bearerAuth: []
       parameters:
       - name: gamingCenterId
         in: path
@@ -17189,19 +17403,25 @@ paths:
             schema:
               $ref: '#/components/schemas/ReserveDiscountInput'
       responses:
-        '201':
+        '200':
           description: Discount successfully reserved
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReserveDiscountResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
   /gamingCenters/{gamingCenterId}/discounts/release:
     post:
       summary: Release a reserved discount hold
-      description: Releases a RESERVED discount usage so the voucher can be reused
+      description: Releases a RESERVED discount usage owned by the caller so the voucher can be reused. Already REDEEMED usages cannot be released via this endpoint.
       tags:
       - Discounts
       operationId: post_gamingCenters_gamingCenterId_discounts_release
+      security:
+      - bearerAuth: []
       parameters:
       - name: gamingCenterId
         in: path
@@ -17226,13 +17446,21 @@ paths:
                     type: boolean
                   releasedCount:
                     type: integer
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          description: Discount usage is already redeemed
   /gamingCenters/{gamingCenterId}/discounts/redeem:
     post:
       summary: Finalize and redeem a reserved discount upon completed booking
-      description: Marks a RESERVED discount usage as REDEEMED
+      description: Marks a RESERVED discount usage owned by the caller/tenant as REDEEMED
       tags:
       - Discounts
       operationId: post_gamingCenters_gamingCenterId_discounts_redeem
+      security:
+      - bearerAuth: []
       parameters:
       - name: gamingCenterId
         in: path
@@ -17252,6 +17480,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReserveDiscountResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          description: Discount usage cannot be redeemed in its current state
   /gamingCenters/{gamingCenterId}/discounts/validate:
     post:
       summary: Validate a voucher or promo code against a reservation draft
@@ -17417,7 +17651,7 @@ paths:
   /notifications/logs:
     get:
       summary: List operational notification logs and outbox deliveries
-      description: List operational notification logs and outbox deliveries
+      description: List operational notification logs scoped strictly to the caller tenant unless authenticated as PLATFORM_ADMIN
       tags:
       - Notifications
       operationId: get_notifications_logs
@@ -17469,10 +17703,12 @@ paths:
                       type: array
                       items:
                         $ref: '#/components/schemas/NotificationLog'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
   /notifications/logs/{id}/retry:
     post:
       summary: Retry a failed notification dispatch
-      description: Retry a failed notification dispatch
+      description: Retry a FAILED operational notification dispatch owned by the caller tenant (or any FAILED log for PLATFORM_ADMIN)
       tags:
       - Notifications
       operationId: post_notifications_logs_id_retry
@@ -17491,6 +17727,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Notification log is not in FAILED status
   /customer/reservation/{reservationId}/reschedule:
     post:
       summary: Customer requested reservation reschedule
@@ -18349,7 +18591,7 @@ paths:
   /gamingCenters/{gamingCenterId}/media:
     post:
       summary: Register media item record
-      description: Register media item record
+      description: Register media item record using external URLs (local /uploads paths must be uploaded via /media/upload)
       tags:
       - CMS
       operationId: post_gamingCenters_gamingCenterId_media
@@ -18374,10 +18616,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '400':
+          $ref: '#/components/responses/ValidationError'
   /gamingCenters/{gamingCenterId}/media/{mediaId}:
     patch:
       summary: Update media metadata
-      description: Update media metadata
+      description: Update media metadata (url and thumbUrl are immutable and rejected with 400 if provided)
       tags:
       - CMS
       operationId: patch_gamingCenters_gamingCenterId_media_mediaId
@@ -18400,6 +18644,22 @@ paths:
           application/json:
             schema:
               type: object
+              properties:
+                type:
+                  type: string
+                purpose:
+                  type: string
+                altText:
+                  type: string
+                  nullable: true
+                category:
+                  type: string
+                caption:
+                  type: string
+                sortOrder:
+                  type: integer
+                isActive:
+                  type: boolean
       responses:
         '200':
           description: Media updated
@@ -18407,6 +18667,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '400':
+          $ref: '#/components/responses/ValidationError'
     delete:
       summary: Delete media item
       description: Delete media item and its associated stored file
@@ -19091,7 +19353,7 @@ paths:
   /gamingCenters/{gamingCenterId}/analytics/ingestion-status:
     get:
       summary: Get analytics pipeline ingestion health and watermark status
-      description: Get analytics pipeline ingestion health and watermark status
+      description: Get global analytics pipeline ingestion health and watermark status (PLATFORM_ADMIN only)
       tags:
       - Analytics
       operationId: get_gamingCenters_gamingCenterId_analytics_ingestion_status
@@ -19108,6 +19370,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
       security:
       - bearerAuth: []
   /gamingCenters/{gamingCenterId}/analytics/financials/reconciliation/run:
@@ -19279,7 +19543,7 @@ paths:
   /gamingCenters/{gamingCenterId}/analytics/operations/jobs:
     get:
       summary: Get background job health and BullMQ queue stats
-      description: Get background job health and BullMQ queue stats
+      description: Get global background job health and BullMQ queue stats (PLATFORM_ADMIN only)
       tags:
       - Analytics
       operationId: get_gamingCenters_gamingCenterId_analytics_operations_jobs
@@ -19296,6 +19560,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
       security:
       - bearerAuth: []
   /gamingCenters/{gamingCenterId}/analytics/operations/errors:
@@ -20868,7 +21134,7 @@ paths:
   /onboarding/otp/verify:
     post:
       summary: Verify manager OTP during onboarding
-      description: Verifies the 6-digit OTP code for an active onboarding session.
+      description: Verifies the 6-digit SIGNUP OTP code via OtpService for an active onboarding session and returns an HMAC-signed onboardingToken required for subsequent onboarding steps.
       tags:
       - GamingCenters
       operationId: post_onboarding_otp_verify
@@ -20891,24 +21157,32 @@ paths:
                   maxLength: 6
       responses:
         '200':
-          description: OTP verified successfully
+          description: OTP verified successfully; response includes onboardingToken
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
   /onboarding/{id}/location:
     put:
       summary: Update location step in onboarding
-      description: Saves province, city, street address, and optional coordinates for the onboarding draft.
+      description: Saves province, city, street address, and optional coordinates after OTP verification. Requires valid x-onboarding-token.
       tags:
       - GamingCenters
       operationId: put_onboarding_id_location
-      security: []
+      security:
+      - bearerAuth: []
       parameters:
       - name: id
         in: path
+        required: true
+        schema:
+          type: string
+      - name: x-onboarding-token
+        in: header
         required: true
         schema:
           type: string
@@ -20945,19 +21219,29 @@ paths:
                 $ref: '#/components/schemas/Success'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
   /onboarding/{id}/working-hours:
     put:
       summary: Update working hours step in onboarding
-      description: Saves opening time, closing time, closed days, and timezone for the onboarding draft.
+      description: Saves opening time, closing time, closed days, and timezone for the verified onboarding draft.
       tags:
       - GamingCenters
       operationId: put_onboarding_id_working_hours
-      security: []
+      security:
+      - bearerAuth: []
       parameters:
       - name: id
         in: path
+        required: true
+        schema:
+          type: string
+      - name: x-onboarding-token
+        in: header
         required: true
         schema:
           type: string
@@ -20995,19 +21279,29 @@ paths:
                 $ref: '#/components/schemas/Success'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
   /onboarding/{id}/media:
     put:
       summary: Update media step in onboarding
-      description: Saves logo media ID and gallery media IDs for the onboarding draft.
+      description: Saves logo media ID and gallery media IDs for the verified onboarding draft.
       tags:
       - GamingCenters
       operationId: put_onboarding_id_media
-      security: []
+      security:
+      - bearerAuth: []
       parameters:
       - name: id
         in: path
+        required: true
+        schema:
+          type: string
+      - name: x-onboarding-token
+        in: header
         required: true
         schema:
           type: string
@@ -21034,19 +21328,29 @@ paths:
                 $ref: '#/components/schemas/Success'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
   /onboarding/{id}/preview:
     get:
       summary: Preview onboarding draft before completion
-      description: Returns the complete summary of the onboarding session draft.
+      description: Returns the complete summary of the verified onboarding session draft. Requires x-onboarding-token.
       tags:
       - GamingCenters
       operationId: get_onboarding_id_preview
-      security: []
+      security:
+      - bearerAuth: []
       parameters:
       - name: id
         in: path
+        required: true
+        schema:
+          type: string
+      - name: x-onboarding-token
+        in: header
         required: true
         schema:
           type: string
@@ -21057,19 +21361,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Success'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
   /onboarding/{id}/complete:
     post:
       summary: Complete onboarding and create gaming center
-      description: Finalizes the onboarding draft and creates the gaming center, address, settings, and manager account.
+      description: Finalizes the verified onboarding draft and creates the gaming center, address, settings, and a new manager account (rejecting with 409 if the phone already belongs to an existing user).
       tags:
       - GamingCenters
       operationId: post_onboarding_id_complete
-      security: []
+      security:
+      - bearerAuth: []
       parameters:
       - name: id
         in: path
+        required: true
+        schema:
+          type: string
+      - name: x-onboarding-token
+        in: header
         required: true
         schema:
           type: string
@@ -21094,8 +21408,14 @@ paths:
                 $ref: '#/components/schemas/Success'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: A user account with this phone number already exists
   /gamingCenters/{gamingCenterId}/schedules:
     get:
       summary: Get weekly operating schedules of a gaming center

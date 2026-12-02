@@ -287,6 +287,17 @@ describe('KYC Verification Flow API', () => {
   });
 
   describe('Platform Admin Verification Review & Center ID Visibility', () => {
+    beforeEach(() => {
+      (prisma as any).session.findUnique.mockResolvedValue({
+        id: 'session_admin_01',
+        actorId: platformAdmin.id,
+        actorType: 'PLATFORM_ADMIN',
+        revokedAt: null,
+        expiresAt: new Date(Date.now() + 3600 * 1000),
+        mfaVerifiedAt: new Date(),
+      });
+    });
+
     it('GET /api/v1/platform-admin/verifications lists verification requests including gamingCenterId', async () => {
       (prisma as any).platformAdmin.findUnique = jest.fn().mockResolvedValue(platformAdmin);
       (prisma as any).gamingCenterVerification.findMany.mockResolvedValue([mockVerificationRecord]);
@@ -330,6 +341,44 @@ describe('KYC Verification Flow API', () => {
       expect(res.body.success).toBe(true);
       expect(res.body.data.status).toBe('APPROVED');
       expect(res.body.data.gamingCenterId).toBe('center_kyc_1');
+    });
+
+    it('POST /api/v1/platform-admin/verifications/:id/approve accepts optional Sayra baseline rating and trimmed comment', async () => {
+      (prisma as any).platformAdmin.findUnique = jest.fn().mockResolvedValue(platformAdmin);
+      (prisma as any).gamingCenterVerification.findUnique.mockResolvedValue(mockVerificationRecord);
+      (prisma as any).gamingCenterVerification.update.mockResolvedValue({
+        ...mockVerificationRecord,
+        status: 'APPROVED',
+        reviewedAt: new Date(),
+        reviewerAdminId: platformAdmin.id,
+      });
+      (prisma as any).gamingCenter.update.mockResolvedValue({
+        id: 'center_kyc_1',
+        verificationStatus: 'APPROVED',
+        sayraRating: 4.6,
+        sayraReviewComment: 'بررسی حضوری تایید شد',
+      });
+
+      const res = await request(app)
+        .post('/api/v1/platform-admin/verifications/verif_100/approve')
+        .set('Authorization', `Bearer ${platformAdminToken}`)
+        .send({
+          sayraRating: 4.6,
+          sayraReviewComment: '  بررسی حضوری تایید شد  ',
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect((prisma as any).gamingCenter.update).toHaveBeenCalledWith({
+        where: { id: 'center_kyc_1' },
+        data: expect.objectContaining({
+          verificationStatus: 'APPROVED',
+          sayraRating: 4.6,
+          sayraReviewComment: 'بررسی حضوری تایید شد',
+          sayraRatedByAdminId: platformAdmin.id,
+          sayraRatedAt: expect.any(Date),
+        }),
+      });
     });
 
     it('POST /api/v1/platform-admin/verifications/:id/reject rejects request with reason', async () => {

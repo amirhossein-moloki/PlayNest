@@ -72,7 +72,7 @@ describe('Gaming Centers Map Endpoint (GET /api/v1/public/gaming-centers/map & /
         name: 'گیم‌نت آلفا',
         latitude: 35.7152,
         longitude: 51.4043,
-        rating: 4.7,
+        rating: 4.66,
         ratingCount: 12,
       },
       {
@@ -185,8 +185,95 @@ describe('Gaming Centers Map Endpoint (GET /api/v1/public/gaming-centers/map & /
     expect(sqlText).toContain('r."status" = \'PUBLISHED\'');
     expect(sqlText).toContain('res."status" = \'COMPLETED\'');
     expect(sqlText).toContain('r."rating" BETWEEN 1 AND 5');
+    expect(sqlText).toContain('gc."sayraRating"');
+    expect(sqlText).toContain('SUM(r."rating")');
     expect(sqlText).toContain('AVG(r."rating")');
     expect(sqlText).toContain('COUNT(r."id")');
+  });
+
+  it('incorporates Sayra baseline rating cleanly across 0, 1..49, >= 50 user reviews, and absent Sayra rating', async () => {
+    (prisma.$queryRaw as jest.MockedFunction<any>).mockResolvedValue([
+      {
+        id: 'gc-zero-reviews-with-sayra',
+        name: 'Zero User Reviews',
+        latitude: 35.71,
+        longitude: 51.41,
+        sayraRating: 4.5,
+        rating: 0,
+        sumRatings: 0,
+        ratingCount: 0,
+      },
+      {
+        id: 'gc-mid-reviews-with-sayra',
+        name: 'Ten User Reviews',
+        latitude: 35.72,
+        longitude: 51.42,
+        sayraRating: 4.5,
+        rating: 3.5,
+        sumRatings: 35,
+        ratingCount: 10,
+      },
+      {
+        id: 'gc-fifty-reviews-with-sayra',
+        name: 'Fifty User Reviews',
+        latitude: 35.73,
+        longitude: 51.43,
+        sayraRating: 2.0,
+        rating: 4.8,
+        sumRatings: 240,
+        ratingCount: 50,
+      },
+      {
+        id: 'gc-zero-no-sayra',
+        name: 'Unrated Center',
+        latitude: 35.74,
+        longitude: 51.44,
+        sayraRating: null,
+        rating: 0,
+        sumRatings: 0,
+        ratingCount: 0,
+      },
+    ]);
+
+    const res = await request(app)
+      .get('/api/v1/public/gaming-centers/map')
+      .query({ city: 'Tehran' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([
+      {
+        id: 'gc-zero-reviews-with-sayra',
+        name: 'Zero User Reviews',
+        latitude: 35.71,
+        longitude: 51.41,
+        rating: 4.5,
+        ratingCount: 0,
+      },
+      {
+        id: 'gc-mid-reviews-with-sayra',
+        name: 'Ten User Reviews',
+        latitude: 35.72,
+        longitude: 51.42,
+        rating: 3.9,
+        ratingCount: 10,
+      },
+      {
+        id: 'gc-fifty-reviews-with-sayra',
+        name: 'Fifty User Reviews',
+        latitude: 35.73,
+        longitude: 51.43,
+        rating: 4.8,
+        ratingCount: 50,
+      },
+      {
+        id: 'gc-zero-no-sayra',
+        name: 'Unrated Center',
+        latitude: 35.74,
+        longitude: 51.44,
+        rating: 0,
+        ratingCount: 0,
+      },
+    ]);
   });
 
   it('defensively filters out gaming centers without valid coordinates or duplicate IDs', async () => {

@@ -64,6 +64,9 @@ export function buildResourceRegistry(components?: { coverImageComponentId?: str
         properties: {
           ...buildSensitivePropertiesConfiguration(),
           id: { isVisible: { list: true, show: true, edit: false, filter: true } },
+          sayraReviewComment: { type: 'textarea' },
+          sayraRatedAt: { isVisible: { list: false, show: true, edit: false, filter: false } },
+          sayraRatedByAdminId: { isVisible: { list: false, show: true, edit: false, filter: false } },
           createdAt: { isVisible: { list: true, show: true, edit: false, filter: true } },
           updatedAt: { isVisible: { list: false, show: true, edit: false, filter: false } },
         },

@@ -7,10 +7,7 @@ import { queueAnalyticsSync } from '../../jobs/producers/analytics.producer';
 import { NotificationStation } from '../notifications/notifications.station';
 import logger from '../../config/logger';
 import { recordGamingCenterChangeEvent } from '../integrations/outbox.service';
-import {
-  SAYRA_RATING_CUTOFF_REVIEWS,
-  SAYRA_RATING_WEIGHT,
-} from '../public-gamecenters/bayesian.ranking';
+import { computeDisplayCenterRating } from '../public-gamecenters/bayesian.ranking';
 
 export async function submitReview(
   gamingCenterSlug: string,
@@ -111,16 +108,12 @@ export async function getPublishedReviews(gamingCenterSlug: string) {
       : Promise.resolve(null),
   ]);
 
-  if (
-    center &&
-    typeof center.sayraRating === 'number' &&
-    Number.isFinite(center.sayraRating) &&
-    center.sayraRating >= 1 &&
-    center.sayraRating <= 5
-  ) {
-    const isActiveInScore = reviews.length < SAYRA_RATING_CUTOFF_REVIEWS;
-    const sayraWeight = reviews.length === 0 ? 1 : isActiveInScore ? SAYRA_RATING_WEIGHT : 0;
+  const sayraEval = computeDisplayCenterRating({
+    validReviewsCount: reviews.length,
+    sayraRating: center?.sayraRating,
+  });
 
+  if (center && sayraEval.hasSayraRating) {
     const sayraReview = {
       id: `sayra-${center.id}`,
       gamingCenterId: center.id,
@@ -128,8 +121,8 @@ export async function getPublishedReviews(gamingCenterSlug: string) {
       comment: center.sayraReviewComment ?? null,
       status: RatingStatus.PUBLISHED,
       isSayraOfficial: true,
-      isActiveInScore,
-      sayraWeight,
+      isActiveInScore: sayraEval.isSayraActive,
+      sayraWeight: sayraEval.sayraWeight,
       createdAt: center.sayraRatedAt ?? center.verifiedAt ?? center.createdAt,
       customerAccount: {
         fullName: 'کارشناس سایرا',

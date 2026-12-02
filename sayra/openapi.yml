@@ -105,8 +105,8 @@ components:
           format: double
           minimum: 0
           maximum: 5
-          description: میانگین ستاره (امتیاز) گیمنت از ۰ تا ۵ (در صورت نبود امتیاز معتبر، ۰)
-          example: 4.6
+          description: میانگین نهایی امتیاز گیمنت از ۰ تا ۵ با لحاظ امتیاز کارشناسی سایرا (۰ نظر کاربر = ۱۰۰٪ سایرا، ۱ تا ۴۹ نظر = ۶۰٪ کاربران + ۴۰٪ سایرا، ۵۰+ نظر = ۱۰۰٪ کاربران؛ گردشده به ۲ رقم اعشار)
+          example: 4.66
         ratingCount:
           type: integer
           minimum: 0
@@ -3368,10 +3368,10 @@ components:
           description: Current open/closed status according to working hours
         raiting:
           type: number
-          description: Average rating score (legacy typo field)
+          description: Effective display rating score (legacy typo alias for rating, incorporating Sayra baseline rating rounded to 2 decimals)
         rating:
           type: number
-          description: Average rating score
+          description: Effective display rating score from 0 to 5 incorporating Sayra baseline rating (100% Sayra at 0 user reviews, 60% user + 40% Sayra for 1-49 reviews, 100% user for >= 50 reviews, rounded to 2 decimals)
         comment_count:
           type: integer
           description: Number of reviews with comments
@@ -11506,6 +11506,7 @@ paths:
   /public/gamingCenters/{gamingCenterSlug}/ratings:
     get:
       summary: List public ratings
+      description: Returns published customer ratings prepended with the official Sayra expert baseline rating entry (`isSayraOfficial: true`, `isActiveInScore`, `sayraWeight`) when configured.
       tags:
       - Public
       parameters:
@@ -15557,10 +15558,12 @@ paths:
                   minimum: 1
                   maximum: 5
                   nullable: true
+                  description: Official Sayra expert baseline rating (1 to 5). Pass null to remove the Sayra rating and clear expert review metadata.
                 sayraReviewComment:
                   type: string
                   maxLength: 2000
                   nullable: true
+                  description: Official Sayra expert review comment (max 2000 chars). Cleared automatically when sayraRating is set to null.
       responses:
         '200':
           description: Gaming center updated successfully

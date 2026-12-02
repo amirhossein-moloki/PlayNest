@@ -6,7 +6,7 @@ import AppError from '../../common/errors/AppError';
 import { auditService } from '../audit/audit.station';
 import { prisma } from '../../config/prisma';
 import { invalidateTenantCache } from '../../common/utils/tenantCache';
-import { invalidatePublicCacheByPrefix } from '../../common/utils/publicCache';
+import { invalidateAllPublicDiscoveryCaches } from '../../common/utils/publicCache';
 import { recordGamingCenterChangeEvent } from '../integrations/outbox.service';
 
 export const VerificationStation = {
@@ -220,7 +220,10 @@ export const VerificationStation = {
           ...(sayraBaseline?.sayraRating !== undefined
             ? {
                 sayraRating: sayraBaseline.sayraRating,
-                sayraReviewComment: sayraBaseline.sayraReviewComment ?? null,
+                sayraReviewComment:
+                  typeof sayraBaseline.sayraReviewComment === 'string'
+                    ? sayraBaseline.sayraReviewComment.trim() || null
+                    : null,
                 sayraRatedAt: now,
                 sayraRatedByAdminId: adminId,
               }
@@ -232,11 +235,14 @@ export const VerificationStation = {
     });
 
     void invalidateTenantCache(verification.gamingCenterId);
-    void invalidatePublicCacheByPrefix('public:gc:');
+    void invalidateAllPublicDiscoveryCaches();
     void recordGamingCenterChangeEvent({
       gamingCenterId: verification.gamingCenterId,
       eventType: 'GAMING_CENTER_STATUS_CHANGED',
-      changedFields: ['verificationStatus'],
+      changedFields:
+        sayraBaseline?.sayraRating !== undefined
+          ? ['verificationStatus', 'sayraRating']
+          : ['verificationStatus'],
       metadata: { verificationStatus: 'APPROVED' },
     });
 
@@ -307,7 +313,7 @@ export const VerificationStation = {
     });
 
     void invalidateTenantCache(verification.gamingCenterId);
-    void invalidatePublicCacheByPrefix('public:gc:');
+    void invalidateAllPublicDiscoveryCaches();
     void recordGamingCenterChangeEvent({
       gamingCenterId: verification.gamingCenterId,
       eventType: 'GAMING_CENTER_STATUS_CHANGED',

@@ -36,7 +36,7 @@ import {
 import {
   CenterRatingAggregate,
   computeBayesianScore,
-  computeEffectiveCenterRating,
+  computeDisplayCenterRating,
   computeGlobalAverageC,
 } from '../public-gamecenters/bayesian.ranking';
 import {
@@ -1344,19 +1344,21 @@ export const SearchService = {
           continue;
         }
 
-        // Rating filter (using real average of published valid reviews)
+        // Rating filter (using real average of published valid reviews + Sayra baseline)
         const ratingStats = ratingsMap.get(gc.id) ?? {
           sumRatings: 0,
           validReviewsCount: 0,
           latestReviewAt: null,
         };
-        const v = ratingStats.validReviewsCount;
-        const { effectiveAverage: exactR } = computeEffectiveCenterRating({
-          sumRatings: ratingStats.sumRatings,
+        const {
+          effectiveAverage: exactR,
+          displayRating: rawAvg,
           validReviewsCount: v,
+        } = computeDisplayCenterRating({
+          sumRatings: ratingStats.sumRatings,
+          validReviewsCount: ratingStats.validReviewsCount,
           sayraRating: (gc as any).sayraRating,
         });
-        const rawAvg = exactR > 0 ? Math.round(exactR * 100) / 100 : 0;
         const bayesianScore = computeBayesianScore(exactR, v, m, globalAverageC);
         const isEligibleForRanking = v > 0 && v >= minReviews;
 
@@ -1743,12 +1745,11 @@ export const SearchService = {
 
       if (bestScore >= 55) {
         const stats = ratingsMap.get(c.id);
-        const { effectiveAverage } = computeEffectiveCenterRating({
+        const { displayRating: avg } = computeDisplayCenterRating({
           sumRatings: stats?.sumRatings ?? 0,
           validReviewsCount: stats?.validReviewsCount ?? 0,
           sayraRating: (c as any).sayraRating,
         });
-        const avg = effectiveAverage > 0 ? Math.round(effectiveAverage * 100) / 100 : 0;
         const openStatus = evaluateCenterOpenStatus({
           openingTime: c.openingTime,
           closingTime: c.closingTime,

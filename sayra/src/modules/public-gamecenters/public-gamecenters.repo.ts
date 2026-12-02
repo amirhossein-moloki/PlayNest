@@ -28,7 +28,7 @@ import { ResolvedGameMatch } from '../search/search.types';
 import {
   CenterRatingAggregate,
   computeBayesianScore,
-  computeEffectiveCenterRating,
+  computeDisplayCenterRating,
   computeGlobalAverageC,
   rankPublicGameCenters,
 } from './bayesian.ranking';
@@ -487,7 +487,7 @@ async function aggregateValidRatings(
   });
 
   for (const row of rows) {
-    if (typeof row.rating !== 'number' || !Number.isFinite(row.rating)) {
+    if (typeof row.rating !== 'number' || !Number.isFinite(row.rating) || row.rating < 1 || row.rating > 5) {
       continue;
     }
     const existing = result.get(row.gamingCenterId) ?? {
@@ -650,13 +650,15 @@ function toPublicGameCenterDto(
     now,
   });
 
-  const v = ratingStats.validReviewsCount;
-  const { effectiveAverage: exactR } = computeEffectiveCenterRating({
-    sumRatings: ratingStats.sumRatings,
+  const {
+    effectiveAverage: exactR,
+    displayRating: rawAvg,
     validReviewsCount: v,
+  } = computeDisplayCenterRating({
+    sumRatings: ratingStats.sumRatings,
+    validReviewsCount: ratingStats.validReviewsCount,
     sayraRating: (gc as any).sayraRating ?? ratingStats.sayraRating,
   });
-  const rawAvg = exactR > 0 ? Math.round(exactR * 100) / 100 : 0;
   const bayesianScore = computeBayesianScore(
     exactR,
     v,

@@ -126,6 +126,10 @@ export const PlatformAdminStation = {
 
     const adminId = adminActor.id || (adminActor as any).actorId || null;
     const updatePayload: Record<string, any> = { ...data };
+    if (typeof data.sayraReviewComment === 'string') {
+      const trimmedComment = data.sayraReviewComment.trim();
+      updatePayload.sayraReviewComment = trimmedComment.length > 0 ? trimmedComment : null;
+    }
     if (data.sayraRating !== undefined) {
       if (data.sayraRating === null) {
         updatePayload.sayraRating = null;
@@ -168,8 +172,10 @@ export const PlatformAdminStation = {
         slug: (center as any).slug,
         isActive: (center as any).isActive,
         subscriptionStatus: (center as any).subscriptionStatus,
+        sayraRating: (center as any).sayraRating ?? null,
+        sayraReviewComment: (center as any).sayraReviewComment ?? null,
       },
-      newData: data,
+      newData: updatePayload,
       ipAddress: context?.ip,
       userAgent: context?.userAgent,
     });

@@ -1,4 +1,5 @@
 import { prisma } from '../../config/prisma';
+import { computeDisplayCenterRating } from '../public-gamecenters/bayesian.ranking';
 
 export interface RegisteredCityItem {
   city: string;
@@ -58,7 +59,9 @@ export const PublicGamingCentersRepo = {
         name: string;
         latitude: number | string | null;
         longitude: number | string | null;
+        sayraRating?: number | string | null;
         rating?: number | string | null;
+        sumRatings?: number | string | null;
         ratingCount?: number | string | null;
       }>
     >`
@@ -67,12 +70,15 @@ export const PublicGamingCentersRepo = {
         sub."name",
         sub."latitude",
         sub."longitude",
+        sub."sayraRating",
         COALESCE(rs."avgRating", 0)::float8 AS "rating",
+        COALESCE(rs."sumRatings", 0)::float8 AS "sumRatings",
         COALESCE(rs."ratingCount", 0)::int AS "ratingCount"
       FROM (
         SELECT DISTINCT ON (gc."id")
           gc."id" AS "id",
           gc."name" AS "name",
+          gc."sayraRating"::float8 AS "sayraRating",
           a."lat"::float8 AS "latitude",
           a."lng"::float8 AS "longitude"
         FROM "GamingCenter" gc
@@ -90,7 +96,8 @@ export const PublicGamingCentersRepo = {
       ) sub
       LEFT JOIN LATERAL (
         SELECT
-          ROUND(AVG(r."rating")::numeric, 1)::float8 AS "avgRating",
+          AVG(r."rating")::float8 AS "avgRating",
+          SUM(r."rating")::float8 AS "sumRatings",
           COUNT(r."id")::int AS "ratingCount"
         FROM "Rating" r
         INNER JOIN "Reservation" res ON res."id" = r."reservationId"
@@ -142,20 +149,6 @@ export const PublicGamingCentersRepo = {
         continue;
       }
 
-      const rawRating = r.rating;
-      let rating = 0;
-      if (
-        rawRating !== null &&
-        rawRating !== undefined &&
-        rawRating !== '' &&
-        typeof rawRating !== 'boolean'
-      ) {
-        const parsedRating = Number(rawRating);
-        if (Number.isFinite(parsedRating) && parsedRating > 0) {
-          rating = Math.round(Math.min(5, parsedRating) * 10) / 10;
-        }
-      }
-
       const rawRatingCount = r.ratingCount;
       let ratingCount = 0;
       if (
@@ -169,6 +162,55 @@ export const PublicGamingCentersRepo = {
           ratingCount = Math.floor(parsedRatingCount);
         }
       }
+
+      const rawRating = r.rating;
+      let parsedUserAvg: number | null = null;
+      if (
+        rawRating !== null &&
+        rawRating !== undefined &&
+        rawRating !== '' &&
+        typeof rawRating !== 'boolean'
+      ) {
+        const n = Number(rawRating);
+        if (Number.isFinite(n) && n > 0) {
+          parsedUserAvg = n;
+        }
+      }
+
+      const rawSum = r.sumRatings;
+      let parsedSum: number | null = null;
+      if (
+        rawSum !== null &&
+        rawSum !== undefined &&
+        rawSum !== '' &&
+        typeof rawSum !== 'boolean'
+      ) {
+        const n = Number(rawSum);
+        if (Number.isFinite(n) && n > 0) {
+          parsedSum = n;
+        }
+      }
+
+      const rawSayra = r.sayraRating;
+      let parsedSayra: number | null = null;
+      if (
+        rawSayra !== null &&
+        rawSayra !== undefined &&
+        rawSayra !== '' &&
+        typeof rawSayra !== 'boolean'
+      ) {
+        const n = Number(rawSayra);
+        if (Number.isFinite(n)) {
+          parsedSayra = n;
+        }
+      }
+
+      const { displayRating: rating } = computeDisplayCenterRating({
+        sumRatings: parsedSum,
+        userAverage: parsedUserAvg,
+        validReviewsCount: ratingCount,
+        sayraRating: parsedSayra,
+      });
 
       seenIds.add(id);
       result.push({
