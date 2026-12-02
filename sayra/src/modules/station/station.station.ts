@@ -12,7 +12,11 @@ import { ListStationsQuery } from './station.validator';
 import * as CatalogRepo from '../catalog/catalog.repo';
 import { prisma } from '../../config/prisma';
 import { discountsStation } from '../discounts/discounts.station';
-import { calculateStationPricing, StationPricing } from '../../common/utils/money';
+import {
+  calculateBestPublicStationPricing,
+  fetchActivePublicAutomaticCampaigns,
+} from '../discounts/public-campaign-pricing';
+import { StationPricing } from '../../common/utils/money';
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
 import { isConsoleStationType } from '../../common/utils/station-type';
@@ -949,17 +953,31 @@ export async function getStationById(stationId: string, gamingCenterId: string) 
     throw new AppError('GameStation not found', httpStatus.NOT_FOUND);
   }
 
-  const { applicableDiscount } = await discountsStation.calculateApplicableDiscount(
-    gamingCenterId,
-    station.id,
-    station.hourlyPrice
-  );
+  const now = new Date();
+  const [{ applicableDiscount }, activeCampaigns, extraControllerEnabled, extraControllers] =
+    await Promise.all([
+      discountsStation.calculateApplicableDiscount(
+        gamingCenterId,
+        station.id,
+        station.hourlyPrice
+      ),
+      fetchActivePublicAutomaticCampaigns(now),
+      isExtraControllerSupportedForStation(station.id),
+      getStationExtraControllers(station.id, { gamingCenterId }),
+    ]);
 
-  const pricing = calculateStationPricing(station.hourlyPrice, applicableDiscount, 1);
-  const [extraControllerEnabled, extraControllers] = await Promise.all([
-    isExtraControllerSupportedForStation(station.id),
-    getStationExtraControllers(station.id, { gamingCenterId }),
-  ]);
+  const pricing = calculateBestPublicStationPricing(
+    station.hourlyPrice,
+    applicableDiscount,
+    activeCampaigns,
+    {
+      gamingCenterId,
+      stationId: station.id,
+      stationType: station.stationType as string | undefined,
+      durationHours: 1,
+      now,
+    }
+  );
 
   return {
     ...station,
@@ -976,7 +994,10 @@ export async function getStationById(stationId: string, gamingCenterId: string) 
  * @returns A list of stations with enriched pricing details.
  */
 export async function getStationsForGamingCenter(gamingCenterId: string, query: ListStationsQuery) {
-  const paginatedResult = await StationRepo.findStationsByGamingCenterId(gamingCenterId, query);
+  const [paginatedResult, activeCampaigns] = await Promise.all([
+    StationRepo.findStationsByGamingCenterId(gamingCenterId, query),
+    fetchActivePublicAutomaticCampaigns(),
+  ]);
   const now = new Date();
 
   // Fetch all active discounts for this gaming center (center-level and station-level)
@@ -1044,11 +1065,17 @@ export async function getStationsForGamingCenter(gamingCenterId: string, query: 
       }
     }
 
-    const pricing: StationPricing = calculateStationPricing(
+    const pricing: StationPricing = calculateBestPublicStationPricing(
       stationHourlyPrice,
       maxDiscountAmount > 0 ? bestDiscount : null,
-      1,
-      now
+      activeCampaigns,
+      {
+        gamingCenterId,
+        stationId,
+        stationType: station.stationType as string | undefined,
+        durationHours: 1,
+        now,
+      }
     );
 
     return {

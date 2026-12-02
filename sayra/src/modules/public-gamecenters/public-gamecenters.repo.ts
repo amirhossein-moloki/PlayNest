@@ -22,6 +22,12 @@ import {
   calculateGamingCenterPricing,
   extractCoverImages,
 } from '../gamingCenter/gamingCenter.repository';
+import {
+  PublicDisplayCampaign,
+  PUBLIC_CAMPAIGN_SELECT,
+  fetchActivePublicAutomaticCampaigns,
+  mergeAndFilterPublicCampaignsForCenter,
+} from '../discounts/public-campaign-pricing';
 import { resolveMatchingGames } from '../search/gameIndex.service';
 import { resolveCenterGameStations } from '../search/search.service';
 import { ResolvedGameMatch } from '../search/search.types';
@@ -116,16 +122,7 @@ interface RawCenterRecord {
     startAt: Date;
     endAt: Date;
   }>;
-  discountCampaigns: Array<{
-    isActive: boolean;
-    discountType: string | null;
-    discountValue: number | null;
-    maxDiscountAmount: number | null;
-    status: string | null;
-    deletedAt: Date | null;
-    startAt: Date;
-    endAt: Date;
-  }>;
+  discountCampaigns: PublicDisplayCampaign[];
   closures: Array<{
     id: string;
     title: string | null;
@@ -406,16 +403,7 @@ function buildCenterInclude(now: Date, includeAllCenterGames = false): Prisma.Ga
         endAt: { gte: now },
         OR: [{ status: CampaignStatus.ACTIVE }, { status: null }],
       },
-      select: {
-        isActive: true,
-        discountType: true,
-        discountValue: true,
-        maxDiscountAmount: true,
-        status: true,
-        deletedAt: true,
-        startAt: true,
-        endAt: true,
-      },
+      select: PUBLIC_CAMPAIGN_SELECT,
     },
     closures: {
       where: {
@@ -617,7 +605,8 @@ function toPublicGameCenterDto(
     minReviews: number;
     rank?: number | null;
   },
-  now: Date = new Date()
+  now: Date = new Date(),
+  globalCampaigns: PublicDisplayCampaign[] = []
 ): PublicGameCenterDto {
   const primaryAddress =
     (gc.addresses || []).find((a) => a.isPrimary) ?? (gc.addresses || [])[0] ?? null;
@@ -632,11 +621,35 @@ function toPublicGameCenterDto(
 
   const { devices, deviceCounts, pcCount, consoleCount, lowestStationPrice } = summarizeDevices(gc);
   const startingRate = lowestStationPrice !== null ? lowestStationPrice : gc.hourlyRate;
+  const activeStations = (gc.stations || []).filter((s) => s.isActive !== false);
+  const stationTypes =
+    activeStations.length > 0
+      ? Array.from(new Set(activeStations.map((s) => String(s.stationType))))
+      : undefined;
+  const stationIds = activeStations.length > 0 ? activeStations.map((s) => s.id) : undefined;
+  const centerTimeZone = gc.settings?.timeZone || gc.timezone || 'Asia/Tehran';
+  const applicableCampaigns = mergeAndFilterPublicCampaignsForCenter(
+    gc.discountCampaigns,
+    globalCampaigns,
+    {
+      gamingCenterId: gc.id,
+      stationTypes,
+      stationIds,
+      timeZone: centerTimeZone,
+      now,
+    }
+  );
   const pricing = calculateGamingCenterPricing(
     startingRate,
     gc.discounts,
-    gc.discountCampaigns,
-    now
+    applicableCampaigns,
+    now,
+    {
+      gamingCenterId: gc.id,
+      stationTypes,
+      stationIds,
+      timeZone: centerTimeZone,
+    }
   );
 
   const openStatus = evaluateCenterOpenStatus({
@@ -805,9 +818,10 @@ export const PublicGameCentersRepo = {
       return null;
     }
 
-    const [centerRatingsMap, allRatingsMap] = await Promise.all([
+    const [centerRatingsMap, allRatingsMap, globalCampaigns] = await Promise.all([
       aggregateValidRatings([gc.id]),
       aggregateValidRatings(),
+      fetchActivePublicAutomaticCampaigns(now),
     ]);
 
     const { globalAverageC } = computeGlobalAverageC(Array.from(allRatingsMap.values()));
@@ -826,7 +840,8 @@ export const PublicGameCentersRepo = {
         minReviews: env.RANKING_MIN_REVIEWS_DEFAULT,
         rank: null,
       },
-      now
+      now,
+      globalCampaigns
     );
   },
 
@@ -846,9 +861,10 @@ export const PublicGameCentersRepo = {
         include,
       })) as unknown as RawCenterRecord[];
 
-      const [centerRatingsMap, allRatingsMap] = await Promise.all([
+      const [centerRatingsMap, allRatingsMap, globalCampaigns] = await Promise.all([
         aggregateValidRatings(centers.map((c) => c.id)),
         aggregateValidRatings(),
+        fetchActivePublicAutomaticCampaigns(now),
       ]);
       const { globalAverageC } = computeGlobalAverageC(Array.from(allRatingsMap.values()));
 
@@ -863,7 +879,8 @@ export const PublicGameCentersRepo = {
           gc,
           stats,
           { globalAverageC, m, minReviews, rank: null },
-          now
+          now,
+          globalCampaigns
         );
         dtoById.set(gc.id, dto);
       }
@@ -919,13 +936,14 @@ export const PublicGameCentersRepo = {
     const { skip, take } = getPaginationParams(query.page, query.limit);
 
     if (hasPostDbFilter) {
-      const [rawCenters, allRatingsMap] = await Promise.all([
+      const [rawCenters, allRatingsMap, globalCampaigns] = await Promise.all([
         prisma.gamingCenter.findMany({
           where,
           orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
           include,
         }) as unknown as Promise<RawCenterRecord[]>,
         aggregateValidRatings(),
+        fetchActivePublicAutomaticCampaigns(now),
       ]);
 
       const { globalAverageC } = computeGlobalAverageC(Array.from(allRatingsMap.values()));
@@ -949,7 +967,8 @@ export const PublicGameCentersRepo = {
             gc,
             stats,
             { globalAverageC, m, minReviews, rank: null },
-            now
+            now,
+            globalCampaigns
           );
           const distanceKm =
             query.lat !== undefined &&
@@ -1006,7 +1025,7 @@ export const PublicGameCentersRepo = {
       return formatPaginatedResult(paged, evaluated.length, query.page, query.limit);
     }
 
-    const [rawCenters, total, allRatingsMap] = await Promise.all([
+    const [rawCenters, total, allRatingsMap, globalCampaigns] = await Promise.all([
       prisma.gamingCenter.findMany({
         where,
         skip,
@@ -1016,6 +1035,7 @@ export const PublicGameCentersRepo = {
       }) as unknown as Promise<RawCenterRecord[]>,
       prisma.gamingCenter.count({ where }),
       aggregateValidRatings(),
+      fetchActivePublicAutomaticCampaigns(now),
     ]);
 
     const { globalAverageC } = computeGlobalAverageC(Array.from(allRatingsMap.values()));
@@ -1029,7 +1049,8 @@ export const PublicGameCentersRepo = {
         gc,
         stats,
         { globalAverageC, m, minReviews, rank: null },
-        now
+        now,
+        globalCampaigns
       );
     });
 
@@ -1088,10 +1109,13 @@ export const PublicGameCentersRepo = {
       resolvedGameIds: resolvedGames.map((g) => g.game.id),
     });
 
-    const rawCenters = (await prisma.gamingCenter.findMany({
-      where,
-      include: buildCenterInclude(now, hasGameFilter),
-    })) as unknown as RawCenterRecord[];
+    const [rawCenters, globalCampaigns] = await Promise.all([
+      prisma.gamingCenter.findMany({
+        where,
+        include: buildCenterInclude(now, hasGameFilter),
+      }) as unknown as Promise<RawCenterRecord[]>,
+      fetchActivePublicAutomaticCampaigns(now),
+    ]);
 
     const matchedCenters = hasGameFilter
       ? filterCentersByGameSupport(rawCenters, resolvedGames, {
@@ -1132,7 +1156,8 @@ export const PublicGameCentersRepo = {
           minReviews,
           rank: null,
         },
-        now
+        now,
+        globalCampaigns
       );
 
       return {

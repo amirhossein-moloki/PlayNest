@@ -28,11 +28,17 @@ import {
   evaluateCenterOpenStatus,
   isIntervalWithinOperatingHours,
 } from '../../common/utils/operatingHours';
-import { calculateStationPricing } from '../../common/utils/money';
 import {
   calculateGamingCenterPricing,
   extractCoverImages,
 } from '../gamingCenter/gamingCenter.repository';
+import {
+  PublicDisplayCampaign,
+  PUBLIC_CAMPAIGN_SELECT,
+  calculateBestPublicStationPricing,
+  fetchActivePublicAutomaticCampaigns,
+  mergeAndFilterPublicCampaignsForCenter,
+} from '../discounts/public-campaign-pricing';
 import {
   CenterRatingAggregate,
   computeBayesianScore,
@@ -143,16 +149,7 @@ interface RawSearchCenter {
     startAt: Date;
     endAt: Date;
   }>;
-  discountCampaigns: Array<{
-    isActive: boolean;
-    discountType: string | null;
-    discountValue: number | null;
-    maxDiscountAmount: number | null;
-    status: string | null;
-    deletedAt: Date | null;
-    startAt: Date;
-    endAt: Date;
-  }>;
+  discountCampaigns: PublicDisplayCampaign[];
   closures: Array<{
     id: string;
     title: string | null;
@@ -268,16 +265,7 @@ function buildCenterSearchInclude(now: Date): Prisma.GamingCenterInclude {
         endAt: { gte: now },
         OR: [{ status: CampaignStatus.ACTIVE }, { status: null }],
       },
-      select: {
-        isActive: true,
-        discountType: true,
-        discountValue: true,
-        maxDiscountAmount: true,
-        status: true,
-        deletedAt: true,
-        startAt: true,
-        endAt: true,
-      },
+      select: PUBLIC_CAMPAIGN_SELECT,
     },
     closures: {
       where: {
@@ -464,6 +452,8 @@ export function resolveCenterGameStations(
     isTemporarilyClosed: boolean;
     unavailableStationIds?: Set<string> | null;
     now: Date;
+    discountCampaigns?: PublicDisplayCampaign[];
+    timeZone?: string;
   }
 ): MatchedCenterGameDto | null {
   const { game } = gameMatch;
@@ -575,19 +565,26 @@ export function resolveCenterGameStations(
     );
     const specificStationDiscount = stationDiscounts.find((d) => d.targetType === 'STATION');
     const chosenDiscount = specificStationDiscount ?? stationDiscounts[0] ?? null;
-    const pricing = calculateStationPricing(
+    const pricing = calculateBestPublicStationPricing(
       station.hourlyPrice,
       chosenDiscount
         ? {
-          isActive: chosenDiscount.isActive,
-          valueType: chosenDiscount.valueType as 'PERCENTAGE' | 'FIXED_AMOUNT',
-          value: chosenDiscount.value,
-          startAt: chosenDiscount.startAt,
-          endAt: chosenDiscount.endAt,
-        }
+            isActive: chosenDiscount.isActive,
+            valueType: chosenDiscount.valueType as 'PERCENTAGE' | 'FIXED_AMOUNT',
+            value: chosenDiscount.value,
+            startAt: chosenDiscount.startAt,
+            endAt: chosenDiscount.endAt,
+          }
         : null,
-      1,
-      options.now
+      options.discountCampaigns ?? center.discountCampaigns,
+      {
+        gamingCenterId: center.id,
+        stationId: station.id,
+        stationType: station.stationType,
+        durationHours: 1,
+        now: options.now,
+        timeZone: options.timeZone || center.settings?.timeZone || center.timezone || 'Asia/Tehran',
+      }
     );
 
     const isBookable =
@@ -1212,12 +1209,13 @@ export const SearchService = {
       effectiveDeviceTypes
     );
 
-    const [rawCenters, ratingsMap] = await Promise.all([
+    const [rawCenters, ratingsMap, globalCampaigns] = await Promise.all([
       prisma.gamingCenter.findMany({
         where,
         include: buildCenterSearchInclude(now),
       }) as unknown as Promise<RawSearchCenter[]>,
       aggregateValidRatings(),
+      fetchActivePublicAutomaticCampaigns(now),
     ]);
 
     const { globalAverageC } = computeGlobalAverageC(Array.from(ratingsMap.values()));
@@ -1311,11 +1309,38 @@ export const SearchService = {
         const { devices, deviceCounts, pcCount, consoleCount, lowestStationPrice } =
           summarizeCenterDevices(gc);
         const startingRate = lowestStationPrice !== null ? lowestStationPrice : gc.hourlyRate;
+        const activeStationsForScope = (gc.stations || []).filter((s) => s.isActive !== false);
+        const stationTypes =
+          activeStationsForScope.length > 0
+            ? Array.from(new Set(activeStationsForScope.map((s) => String(s.stationType))))
+            : undefined;
+        const stationIds =
+          activeStationsForScope.length > 0
+            ? activeStationsForScope.map((s) => s.id)
+            : undefined;
+        const centerTimeZone = gc.settings?.timeZone || gc.timezone || 'Asia/Tehran';
+        const applicableCampaigns = mergeAndFilterPublicCampaignsForCenter(
+          gc.discountCampaigns,
+          globalCampaigns,
+          {
+            gamingCenterId: gc.id,
+            stationTypes,
+            stationIds,
+            timeZone: centerTimeZone,
+            now,
+          }
+        );
         const pricing = calculateGamingCenterPricing(
           startingRate,
           gc.discounts,
-          gc.discountCampaigns,
-          now
+          applicableCampaigns,
+          now,
+          {
+            gamingCenterId: gc.id,
+            stationTypes,
+            stationIds,
+            timeZone: centerTimeZone,
+          }
         );
 
         if (activeQuery.hasDiscount !== undefined && pricing.hasDiscount !== activeQuery.hasDiscount) {
@@ -1376,6 +1401,8 @@ export const SearchService = {
             isTemporarilyClosed: openStatus.isTemporarilyClosed,
             unavailableStationIds,
             now,
+            discountCampaigns: applicableCampaigns,
+            timeZone: centerTimeZone,
           });
           if (resolved) {
             matchedGames.push(resolved);

@@ -7,6 +7,7 @@ import { recordGamingCenterChangeEvent } from '../integrations/outbox.service';
 
 function emitPricingChange(gamingCenterId?: string | null) {
   if (gamingCenterId) {
+    void invalidatePublicCacheByPrefix(`public:avail:${gamingCenterId}:`);
     void recordGamingCenterChangeEvent({
       gamingCenterId,
       eventType: 'GAMING_CENTER_PRICING_CHANGED',
@@ -16,6 +17,8 @@ function emitPricingChange(gamingCenterId?: string | null) {
   }
   void invalidatePublicCacheByPrefix('public:gc:');
   void invalidatePublicCacheByPrefix('public:gamecenters:');
+  void invalidatePublicCacheByPrefix('public:search:');
+  void invalidatePublicCacheByPrefix('public:avail:');
 }
 import {
   CreateCampaignInput,

@@ -17,6 +17,13 @@ import { resolveMatchingGames } from '../search/gameIndex.service';
 import { resolveCenterGameStations } from '../search/search.service';
 import { computeBayesianScore, computeDisplayCenterRating, computeGlobalAverageC } from '../public-gamecenters/bayesian.ranking';
 import { env } from '../../config/env';
+import {
+  CenterCampaignEligibilityContext,
+  PublicDisplayCampaign,
+  fetchActivePublicAutomaticCampaigns,
+  isCampaignEligibleForCenterDisplay,
+  mergeAndFilterPublicCampaignsForCenter,
+} from '../discounts/public-campaign-pricing';
 
 export function checkIsOpen(
   openingTime?: string | null,
@@ -81,18 +88,7 @@ type GamingCenterWithRelations = Omit<
     startAt: Date;
     endAt: Date;
   }>;
-  discountCampaigns?: Array<{
-    isActive: boolean;
-    valueType?: DiscountValueType | string;
-    discountType?: DiscountValueType | string | null;
-    value?: number;
-    discountValue?: number | null;
-    maxDiscountAmount?: number | null;
-    status?: string | null;
-    deletedAt?: Date | null;
-    startAt: Date;
-    endAt: Date;
-  }>;
+  discountCampaigns?: PublicDisplayCampaign[];
   hasDiscount?: boolean;
   coverImages?: string[];
   coverImageUrl?: string | null;
@@ -109,10 +105,12 @@ type GamingCenterWithRelations = Omit<
 
 export function checkHasActiveDiscount(
   gc: {
+    id?: string;
     discounts?: Array<{ isActive: boolean; startAt: Date; endAt: Date }>;
-    discountCampaigns?: Array<{ isActive: boolean; status?: string | null; deletedAt?: Date | null; startAt: Date; endAt: Date }>;
+    discountCampaigns?: PublicDisplayCampaign[];
   },
-  now: Date = new Date()
+  now: Date = new Date(),
+  context?: Omit<CenterCampaignEligibilityContext, 'now'>
 ): boolean {
   if (Array.isArray(gc.discounts)) {
     const hasActiveDiscount = gc.discounts.some(
@@ -122,13 +120,15 @@ export function checkHasActiveDiscount(
   }
 
   if (Array.isArray(gc.discountCampaigns)) {
-    const hasActiveCampaign = gc.discountCampaigns.some(
-      (c) =>
-        c.isActive &&
-        (!c.status || c.status === 'ACTIVE') &&
-        !c.deletedAt &&
-        new Date(c.startAt) <= now &&
-        new Date(c.endAt) >= now
+    const hasActiveCampaign = gc.discountCampaigns.some((c) =>
+      isCampaignEligibleForCenterDisplay(c, {
+        gamingCenterId: context?.gamingCenterId ?? gc.id,
+        stationTypes: context?.stationTypes,
+        stationIds: context?.stationIds,
+        basePrice: context?.basePrice,
+        timeZone: context?.timeZone,
+        now,
+      })
     );
     if (hasActiveCampaign) return true;
   }
@@ -172,19 +172,9 @@ export function calculateGamingCenterPricing(
     startAt: Date;
     endAt: Date;
   }>,
-  discountCampaigns?: Array<{
-    isActive: boolean;
-    valueType?: DiscountValueType | string;
-    discountType?: DiscountValueType | string | null;
-    value?: number;
-    discountValue?: number | null;
-    maxDiscountAmount?: number | null;
-    status?: string | null;
-    deletedAt?: Date | null;
-    startAt: Date;
-    endAt: Date;
-  }>,
-  now: Date = new Date()
+  discountCampaigns?: PublicDisplayCampaign[],
+  now: Date = new Date(),
+  context?: Omit<CenterCampaignEligibilityContext, 'now' | 'basePrice'>
 ): GamingCenterPricing {
   if (originalPrice <= 0) {
     return {
@@ -218,11 +208,14 @@ export function calculateGamingCenterPricing(
   if (Array.isArray(discountCampaigns)) {
     for (const c of discountCampaigns) {
       if (
-        c.isActive &&
-        (!c.status || c.status === 'ACTIVE') &&
-        !c.deletedAt &&
-        new Date(c.startAt) <= now &&
-        new Date(c.endAt) >= now
+        isCampaignEligibleForCenterDisplay(c, {
+          gamingCenterId: context?.gamingCenterId,
+          stationTypes: context?.stationTypes,
+          stationIds: context?.stationIds,
+          timeZone: context?.timeZone,
+          basePrice: originalPrice,
+          now,
+        })
       ) {
         const valType = (c.discountType || c.valueType || 'PERCENTAGE') as 'PERCENTAGE' | 'FIXED_AMOUNT';
         const val = typeof c.discountValue === 'number' ? c.discountValue : (typeof c.value === 'number' ? c.value : 0);
@@ -303,6 +296,8 @@ export function transformGamingCenter(
     coverImages?: string[];
     coverImageUrl?: string | null;
     lowestStationPrice?: number | null;
+    stationTypes?: string[];
+    stationIds?: string[];
     ratingSummary?: {
       sumRatings?: number;
       userAverage?: number;
@@ -409,10 +404,26 @@ export function transformGamingCenter(
     ? totalConsoleDevices
     : gc.consoleCount;
 
-  // Resolve discount status
-  const hasDiscount = extraData?.hasDiscount !== undefined
-    ? extraData.hasDiscount
-    : (gc.hasDiscount !== undefined ? gc.hasDiscount : checkHasActiveDiscount(gc));
+  const activeStationsForScope = stations.filter((s) => s.isActive !== false);
+  const resolvedStationTypes =
+    extraData?.stationTypes !== undefined
+      ? extraData.stationTypes
+      : activeStationsForScope.length > 0
+        ? Array.from(new Set(activeStationsForScope.map((s) => String(s.stationType))))
+        : undefined;
+  const resolvedStationIds =
+    extraData?.stationIds !== undefined
+      ? extraData.stationIds
+      : activeStationsForScope.length > 0
+        ? activeStationsForScope.map((s) => s.id)
+        : undefined;
+  const centerTimeZone = settings?.timeZone || gc.timezone || 'Asia/Tehran';
+  const campaignContext: Omit<CenterCampaignEligibilityContext, 'now' | 'basePrice'> = {
+    gamingCenterId: gc.id,
+    stationTypes: resolvedStationTypes,
+    stationIds: resolvedStationIds,
+    timeZone: centerTimeZone,
+  };
 
   // Resolve cover images and banner
   const covers = extraData?.coverImages !== undefined
@@ -437,11 +448,28 @@ export function transformGamingCenter(
   }
 
   const effectiveHourlyRate = lowestRate !== null ? lowestRate : gc.hourlyRate;
+  const evaluationNow = new Date();
+
+  // Resolve discount status
+  const hasDiscount = extraData?.hasDiscount !== undefined
+    ? extraData.hasDiscount
+    : (gc.hasDiscount !== undefined
+      ? gc.hasDiscount
+      : checkHasActiveDiscount(gc, evaluationNow, {
+          ...campaignContext,
+          basePrice: effectiveHourlyRate,
+        }));
 
   // Calculate structured pricing
   const pricing = gc.pricing !== undefined
     ? gc.pricing
-    : calculateGamingCenterPricing(effectiveHourlyRate, gc.discounts, gc.discountCampaigns);
+    : calculateGamingCenterPricing(
+        effectiveHourlyRate,
+        gc.discounts,
+        gc.discountCampaigns,
+        evaluationNow,
+        campaignContext
+      );
 
   const effectiveHasDiscount = pricing.hasDiscount || hasDiscount;
   const cancellationHours = settings?.cancellationHours ?? 2;
@@ -581,100 +609,103 @@ export const gamingCenterRepository = {
 
     if (!isCustomSelection) {
       const now = new Date();
-      const gc = await prisma.gamingCenter.findFirst({
-        where: {
-          OR: [
-            { id },
-            { slug: id },
-          ],
-          isActive: true,
-          verificationStatus: GamingCenterVerificationStatus.APPROVED,
-        },
-        include: {
-          addresses: true,
-          stations: {
-            select: {
-              id: true,
-              stationType: true,
-              name: true,
-              hourlyPrice: true,
-              isActive: true,
-            },
+      const [gc, globalCampaigns] = await Promise.all([
+        prisma.gamingCenter.findFirst({
+          where: {
+            OR: [
+              { id },
+              { slug: id },
+            ],
+            isActive: true,
+            verificationStatus: GamingCenterVerificationStatus.APPROVED,
           },
-          settings: {
-            select: {
-              workStartTime: true,
-              workEndTime: true,
-              timeZone: true,
-              cancellationHours: true,
-              cancellationWindowMinutes: true,
-              allowOnlineBooking: true,
+          include: {
+            addresses: true,
+            stations: {
+              select: {
+                id: true,
+                stationType: true,
+                name: true,
+                hourlyPrice: true,
+                isActive: true,
+              },
             },
-          },
-          manager: {
-            select: {
-              id: true,
-              fullName: true,
-              role: true,
+            settings: {
+              select: {
+                workStartTime: true,
+                workEndTime: true,
+                timeZone: true,
+                cancellationHours: true,
+                cancellationWindowMinutes: true,
+                allowOnlineBooking: true,
+              },
             },
-          },
-          media: {
-            where: {
-              isActive: true,
+            manager: {
+              select: {
+                id: true,
+                fullName: true,
+                role: true,
+              },
             },
-            orderBy: {
-              sortOrder: 'asc',
+            media: {
+              where: {
+                isActive: true,
+              },
+              orderBy: {
+                sortOrder: 'asc',
+              },
+              select: {
+                url: true,
+                thumbUrl: true,
+                purpose: true,
+                isActive: true,
+                sortOrder: true,
+              },
             },
-            select: {
-              url: true,
-              thumbUrl: true,
-              purpose: true,
-              isActive: true,
-              sortOrder: true,
+            discounts: {
+              where: {
+                isActive: true,
+                startAt: { lte: now },
+                endAt: { gte: now },
+              },
             },
-          },
-          discounts: {
-            where: {
-              isActive: true,
-              startAt: { lte: now },
-              endAt: { gte: now },
+            discountCampaigns: {
+              where: {
+                isActive: true,
+                deletedAt: null,
+                startAt: { lte: now },
+                endAt: { gte: now },
+                OR: [
+                  { status: 'ACTIVE' },
+                  { status: null },
+                ],
+              },
             },
-          },
-          discountCampaigns: {
-            where: {
-              isActive: true,
-              deletedAt: null,
-              startAt: { lte: now },
-              endAt: { gte: now },
-              OR: [
-                { status: 'ACTIVE' },
-                { status: null },
-              ],
+            closures: {
+              where: {
+                startDate: { lte: now },
+                endDate: { gt: now },
+              },
+              orderBy: {
+                endDate: 'desc',
+              },
             },
-          },
-          closures: {
-            where: {
-              startDate: { lte: now },
-              endDate: { gt: now },
-            },
-            orderBy: {
-              endDate: 'desc',
-            },
-          },
-          ...(typeof prisma.gamingCenterSchedule?.findMany === 'function'
-            ? {
-                schedules: {
-                  select: {
-                    dayOfWeek: true,
-                    startTime: true,
-                    endTime: true,
-                    isClosed: true,
+            ...(typeof prisma.gamingCenterSchedule?.findMany === 'function'
+              ? {
+                  schedules: {
+                    select: {
+                      dayOfWeek: true,
+                      startTime: true,
+                      endTime: true,
+                      isClosed: true,
+                    },
                   },
-                },
-              }
-            : {}),
-        },
-      });
+                }
+              : {}),
+          },
+        }),
+        fetchActivePublicAutomaticCampaigns(now),
+      ]);
 
       if (!gc) {
         const historicalId = await resolveHistoricalSlug();
@@ -731,10 +762,38 @@ export const gamingCenterRepository = {
         }
       }
 
+      const typedGc = gc as unknown as GamingCenterWithRelations;
+      const activeStations = (typedGc.stations || []).filter((s) => s.isActive !== false);
+      const stationTypes =
+        activeStations.length > 0
+          ? Array.from(new Set(activeStations.map((s) => String(s.stationType))))
+          : undefined;
+      const stationIds =
+        activeStations.length > 0 ? activeStations.map((s) => s.id) : undefined;
+      const centerTimeZone = typedGc.settings?.timeZone || typedGc.timezone || 'Asia/Tehran';
+      const mergedCampaigns = mergeAndFilterPublicCampaignsForCenter(
+        typedGc.discountCampaigns,
+        globalCampaigns,
+        {
+          gamingCenterId: gc.id,
+          stationTypes,
+          stationIds,
+          timeZone: centerTimeZone,
+          now,
+        }
+      );
+
       return transformGamingCenter(
-        gc,
+        {
+          ...typedGc,
+          discountCampaigns: mergedCampaigns,
+        },
         undefined,
-        ratingSummary ? { ratingSummary } : undefined
+        {
+          ...(stationTypes !== undefined ? { stationTypes } : {}),
+          ...(stationIds !== undefined ? { stationIds } : {}),
+          ...(ratingSummary ? { ratingSummary } : {}),
+        }
       );
     }
 
@@ -1176,7 +1235,7 @@ export const gamingCenterRepository = {
         : {}),
     };
 
-    const [rawCenters, totalFromDb] = await Promise.all([
+    const [rawCenters, totalFromDb, globalCampaigns] = await Promise.all([
       prisma.gamingCenter.findMany({
         where,
         ...(needsPostDbEvaluation ? {} : { skip, take }),
@@ -1184,6 +1243,7 @@ export const gamingCenterRepository = {
         include: includeClause,
       }),
       needsPostDbEvaluation ? Promise.resolve(0) : prisma.gamingCenter.count({ where }),
+      fetchActivePublicAutomaticCampaigns(now),
     ]);
 
     const centerIds = rawCenters.map((c) => c.id);
@@ -1191,6 +1251,7 @@ export const gamingCenterRepository = {
     let groupedCounts: Array<{ gamingCenterId: string; stationType: string; _count: { _all: number }; _min?: { hourlyPrice?: number | null } }> = [];
     let hasGroupResults = false;
     const minPricesMap = new Map<string, number>();
+    const stationTypesByCenter = new Map<string, Set<string>>();
 
     const ratingsSummaryMap = new Map<
       string,
@@ -1257,11 +1318,65 @@ export const gamingCenterRepository = {
       groupedCounts = stationGroupRes;
       hasGroupResults = stationGroupRes.length > 0;
       for (const item of stationGroupRes) {
+        if (item.stationType && (item._count?._all ?? 0) > 0) {
+          let typeSet = stationTypesByCenter.get(item.gamingCenterId);
+          if (!typeSet) {
+            typeSet = new Set<string>();
+            stationTypesByCenter.set(item.gamingCenterId, typeSet);
+          }
+          typeSet.add(String(item.stationType));
+        }
         const minPriceVal = item._min?.hourlyPrice;
         if (typeof minPriceVal === 'number') {
           const currentMin = minPricesMap.get(item.gamingCenterId);
           if (currentMin === undefined || minPriceVal < currentMin) {
             minPricesMap.set(item.gamingCenterId, minPriceVal);
+          }
+        }
+      }
+    }
+
+    const stationIdsByCenter = new Map<string, string[]>();
+    const hasCentersWithoutLoadedStations = rawCenters.some(
+      (c) => !Array.isArray((c as { stations?: unknown }).stations)
+    );
+    if (centerIds.length > 0 && hasCentersWithoutLoadedStations) {
+      const referencedStationIds = new Set<string>();
+      const allCampaignsToInspect: PublicDisplayCampaign[] = [
+        ...globalCampaigns,
+        ...rawCenters.flatMap(
+          (c) => ((c as { discountCampaigns?: PublicDisplayCampaign[] }).discountCampaigns) || []
+        ),
+      ];
+      for (const camp of allCampaignsToInspect) {
+        if (Array.isArray(camp.applicableStationIds)) {
+          camp.applicableStationIds.forEach((id) => referencedStationIds.add(id));
+        }
+        if (camp.targetType === 'STATION' && camp.targetId) {
+          referencedStationIds.add(camp.targetId);
+        }
+      }
+      if (referencedStationIds.size > 0 && typeof prisma.gameStation?.findMany === 'function') {
+        const matchedStations = await Promise.resolve(
+          prisma.gameStation.findMany({
+            where: {
+              gamingCenterId: { in: centerIds },
+              id: { in: Array.from(referencedStationIds) },
+              isActive: true,
+            },
+            select: { id: true, gamingCenterId: true },
+          })
+        ).catch(() => []);
+        if (Array.isArray(matchedStations)) {
+          for (const st of matchedStations) {
+            const list = stationIdsByCenter.get(st.gamingCenterId) ?? [];
+            list.push(st.id);
+            stationIdsByCenter.set(st.gamingCenterId, list);
+          }
+          for (const id of centerIds) {
+            if (!stationIdsByCenter.has(id)) {
+              stationIdsByCenter.set(id, []);
+            }
           }
         }
       }
@@ -1321,10 +1436,47 @@ export const gamingCenterRepository = {
         hasRatingGroupResults && !Array.isArray(rawRatings)
           ? (ratingsSummaryMap.get(gc.id) ?? { sumRatings: 0, userAverage: 0, count: 0, commentCount: 0 })
           : undefined;
-      const dto = transformGamingCenter(typedGc, deviceCounts, {
-        lowestStationPrice,
-        ...(ratingSummary ? { ratingSummary } : {}),
-      });
+      const activeStations = Array.isArray(typedGc.stations)
+        ? typedGc.stations.filter((s) => s.isActive !== false)
+        : [];
+      const groupTypes = stationTypesByCenter.get(gc.id);
+      const stationTypes =
+        activeStations.length > 0
+          ? Array.from(new Set(activeStations.map((s) => String(s.stationType))))
+          : groupTypes
+            ? Array.from(groupTypes)
+            : undefined;
+      const stationIds =
+        activeStations.length > 0
+          ? activeStations.map((s) => s.id)
+          : stationIdsByCenter.has(gc.id)
+            ? stationIdsByCenter.get(gc.id)
+            : undefined;
+      const centerTimeZone = typedGc.settings?.timeZone || typedGc.timezone || 'Asia/Tehran';
+      const mergedCampaigns = mergeAndFilterPublicCampaignsForCenter(
+        typedGc.discountCampaigns,
+        globalCampaigns,
+        {
+          gamingCenterId: gc.id,
+          stationTypes,
+          stationIds,
+          timeZone: centerTimeZone,
+          now,
+        }
+      );
+      const dto = transformGamingCenter(
+        {
+          ...typedGc,
+          discountCampaigns: mergedCampaigns,
+        },
+        deviceCounts,
+        {
+          lowestStationPrice,
+          ...(stationTypes !== undefined ? { stationTypes } : {}),
+          ...(stationIds !== undefined ? { stationIds } : {}),
+          ...(ratingSummary ? { ratingSummary } : {}),
+        }
+      );
 
       const aggSummary = ratingSummary
         ? computeDisplayCenterRating({

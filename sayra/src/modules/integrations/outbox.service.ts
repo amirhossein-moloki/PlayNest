@@ -24,6 +24,7 @@ export async function recordGamingCenterChangeEvent(
 ): Promise<{ id: string } | null> {
   void invalidatePublicCacheByPrefix('public:gc:');
   void invalidatePublicCacheByPrefix('public:gamecenters:');
+  void invalidatePublicCacheByPrefix('public:search:');
 
   if (input.gamingCenterId) {
     void invalidateTenantCache(input.gamingCenterId, input.gamingCenterSlug);
