@@ -4,6 +4,7 @@ import { prisma } from '../../../../src/config/prisma';
 import redis from '../../../../src/config/redis';
 import {
   PlatformSettingsRepo,
+  PlatformSettingsStation,
   PLATFORM_SETTINGS_CACHE_KEY,
   PLATFORM_SETTINGS_INVALIDATE_CHANNEL,
   clearPlatformSettingsCache,
@@ -16,6 +17,9 @@ jest.mock('../../../../src/config/prisma', () => ({
       findUnique: jest.fn(),
       create: jest.fn(),
       upsert: jest.fn(),
+    },
+    commissionPolicy: {
+      updateMany: jest.fn(),
     },
   },
 }));
@@ -115,5 +119,75 @@ describe('PlatformSettings Hybrid L1 + Redis Cache (AMI-35)', () => {
     expect(nextAfterUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ statusCode: 503, code: 'MAINTENANCE_MODE' })
     );
+  });
+});
+
+describe('PlatformSettingsStation default commission sync', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    clearPlatformSettingsCache();
+  });
+
+  it('synchronizes CommissionPolicy rows matching previous default percentBps when platformCommissionPercent changes', async () => {
+    (redis.get as jest.MockedFunction<any>).mockResolvedValueOnce(null);
+    ((prisma as any).platformSetting.findUnique as jest.MockedFunction<any>).mockResolvedValueOnce({
+      id: 'default',
+      platformCommissionPercent: 50,
+    });
+    ((prisma as any).platformSetting.upsert as jest.MockedFunction<any>).mockResolvedValueOnce({
+      id: 'default',
+      platformCommissionPercent: 10,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    ((prisma as any).commissionPolicy.updateMany as jest.MockedFunction<any>).mockResolvedValueOnce({ count: 8 });
+
+    const res = await PlatformSettingsStation.updateSettings({ platformCommissionPercent: 10 });
+
+    expect(res.platformCommissionPercent).toBe(10);
+    expect((prisma as any).commissionPolicy.updateMany).toHaveBeenCalledTimes(1);
+    expect((prisma as any).commissionPolicy.updateMany).toHaveBeenCalledWith({
+      where: {
+        type: 'PERCENT',
+        percentBps: 5000,
+      },
+      data: {
+        percentBps: 1000,
+      },
+    });
+  });
+
+  it('does not update CommissionPolicy rows when platformCommissionPercent is omitted or unchanged', async () => {
+    (redis.get as jest.MockedFunction<any>).mockResolvedValueOnce(null);
+    ((prisma as any).platformSetting.findUnique as jest.MockedFunction<any>).mockResolvedValueOnce({
+      id: 'default',
+      platformCommissionPercent: 10,
+    });
+    ((prisma as any).platformSetting.upsert as jest.MockedFunction<any>).mockResolvedValueOnce({
+      id: 'default',
+      siteTitle: 'PlayNest',
+      platformCommissionPercent: 10,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    await PlatformSettingsStation.updateSettings({ siteTitle: 'PlayNest' });
+    expect((prisma as any).commissionPolicy.updateMany).not.toHaveBeenCalled();
+
+    clearPlatformSettingsCache();
+    (redis.get as jest.MockedFunction<any>).mockResolvedValueOnce(null);
+    ((prisma as any).platformSetting.findUnique as jest.MockedFunction<any>).mockResolvedValueOnce({
+      id: 'default',
+      platformCommissionPercent: 10,
+    });
+    ((prisma as any).platformSetting.upsert as jest.MockedFunction<any>).mockResolvedValueOnce({
+      id: 'default',
+      platformCommissionPercent: 10,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    await PlatformSettingsStation.updateSettings({ platformCommissionPercent: 10 });
+    expect((prisma as any).commissionPolicy.updateMany).not.toHaveBeenCalled();
   });
 });

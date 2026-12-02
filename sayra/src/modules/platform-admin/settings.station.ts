@@ -286,6 +286,32 @@ export const PlatformSettingsStation = {
     const existing = await PlatformSettingsRepo.getSettings();
     const updated = await PlatformSettingsRepo.updateSettings(input);
 
+    if (
+      typeof input.platformCommissionPercent === 'number' &&
+      Number.isFinite(input.platformCommissionPercent) &&
+      typeof (prisma as any)?.commissionPolicy?.updateMany === 'function'
+    ) {
+      const previousDefaultPercent =
+        typeof existing?.platformCommissionPercent === 'number' &&
+        Number.isFinite(existing.platformCommissionPercent)
+          ? existing.platformCommissionPercent
+          : 5.0;
+      const previousDefaultBps = Math.min(10000, Math.max(0, Math.round(previousDefaultPercent * 100)));
+      const nextDefaultBps = Math.min(10000, Math.max(0, Math.round(updated.platformCommissionPercent * 100)));
+
+      if (previousDefaultBps !== nextDefaultBps) {
+        await (prisma as any).commissionPolicy.updateMany({
+          where: {
+            type: 'PERCENT',
+            percentBps: previousDefaultBps,
+          },
+          data: {
+            percentBps: nextDefaultBps,
+          },
+        });
+      }
+    }
+
     if (actor) {
       await auditService.recordLog({
         platformAdminId: actor.id || (actor as any).actorId,

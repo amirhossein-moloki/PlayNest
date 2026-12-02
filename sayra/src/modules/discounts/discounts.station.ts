@@ -1293,7 +1293,7 @@ export const discountsStation = {
         type: 'DIRECT_DISCOUNT',
         title: d.targetType === DiscountTargetType.STATION ? 'تخفیف اختصاصی استیشن' : 'تخفیف مجموعه بازی',
         description: `تخفیف ${
-          d.valueType === DiscountValueType.PERCENTAGE ? `${d.value}٪` : `${d.value.toLocaleString('fa-IR')} تومان`
+          d.valueType === DiscountValueType.PERCENTAGE ? `${d.value}٪` : `${d.value.toLocaleString('fa-IR')} ریال`
         } به صورت خودکار`,
         code: null,
         discountType: d.valueType,
@@ -1344,8 +1344,8 @@ export const discountsStation = {
         fundingSource: c.fundingSource,
         conditions:
           [
-            c.minOrderAmount ? `حداقل مبلغ: ${c.minOrderAmount.toLocaleString('fa-IR')} تومان` : null,
-            c.maxDiscountAmount ? `حداکثر تخفیف: ${c.maxDiscountAmount.toLocaleString('fa-IR')} تومان` : null,
+            c.minOrderAmount ? `حداقل مبلغ: ${c.minOrderAmount.toLocaleString('fa-IR')} ریال` : null,
+            c.maxDiscountAmount ? `حداکثر تخفیف: ${c.maxDiscountAmount.toLocaleString('fa-IR')} ریال` : null,
             c.scopeType === 'SPECIFIC_DEVICE_TYPES' ? 'دستگاه‌های منتخب' : null,
             c.targetAudience === 'NEW_USERS' ? 'مخصوص کاربران بار اولی' : null,
           ]
