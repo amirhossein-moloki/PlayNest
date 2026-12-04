@@ -203,6 +203,9 @@ async function verifyPlatformAdminSessionRecord(
 }
 
 export const authMiddleware = async (req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+
   const authHeader = req.headers.authorization;
   let actorId: string | undefined;
   let actorType: SessionActorType | undefined;

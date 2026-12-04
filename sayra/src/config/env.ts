@@ -178,6 +178,19 @@ const EnvSchema = z.object({
   SHORT_LINK_MAX_PER_CENTER: z.coerce.number().int().min(10).max(50000).default(500),
   SHORT_LINK_REDIRECT_RATE_LIMIT_MAX: z.coerce.number().int().min(10).max(5000).default(120),
   SHORT_LINK_CREATE_RATE_LIMIT_MAX: z.coerce.number().int().min(5).max(1000).default(30),
+
+  // Dual CDN & GeoIP Routing
+  CDN_IR_URL: z.string().url().optional().or(z.literal('')),
+  CDN_GLOBAL_URL: z.string().url().optional().or(z.literal('')),
+  CDN_DEFAULT_REGION: z.enum(['global', 'ir']).default('global'),
+  CDN_GEOIP_ENABLED: z.preprocess(toBool, z.boolean()).default(true),
+  CDN_GEOIP_MMDB_PATH: z.string().optional().or(z.literal('')),
+  CDN_GEOIP_CACHE_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
+  CDN_GEOIP_MEMORY_CACHE_MAX: z.coerce.number().int().min(100).max(100000).default(10000),
+  CDN_TRUSTED_PROXIES: z
+    .string()
+    .default('127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'),
+  CDN_ORIGIN_FALLBACK_URL: z.string().url().optional().or(z.literal('')),
 });
 
 const parsed = EnvSchema.safeParse(process.env);
@@ -253,6 +266,44 @@ export function validateProductionEnv(data: z.infer<typeof EnvSchema>): void {
       (Array.isArray(data.CORS_ORIGIN) && data.CORS_ORIGIN.includes('*')))
   ) {
     throw new Error('CORS_ORIGIN cannot contain wildcard "*" when CORS_CREDENTIALS=true in production.');
+  }
+  if (data.CDN_IR_URL) {
+    const irParsed = new URL(data.CDN_IR_URL);
+    if (irParsed.protocol !== 'https:') {
+      throw new Error('CDN_IR_URL must use HTTPS in production.');
+    }
+  }
+  if (data.CDN_GLOBAL_URL) {
+    const globalParsed = new URL(data.CDN_GLOBAL_URL);
+    if (globalParsed.protocol !== 'https:') {
+      throw new Error('CDN_GLOBAL_URL must use HTTPS in production.');
+    }
+  }
+  if (data.CDN_IR_URL && data.CDN_GLOBAL_URL) {
+    const irHost = new URL(data.CDN_IR_URL).hostname.toLowerCase();
+    const globalHost = new URL(data.CDN_GLOBAL_URL).hostname.toLowerCase();
+    if (irHost === globalHost) {
+      throw new Error('CDN_IR_URL and CDN_GLOBAL_URL must use distinct dedicated hostnames.');
+    }
+  }
+  if (data.FRONTEND_URL) {
+    try {
+      const frontendHost = new URL(data.FRONTEND_URL).hostname.toLowerCase();
+      for (const [label, rawUrl] of [
+        ['CDN_IR_URL', data.CDN_IR_URL],
+        ['CDN_GLOBAL_URL', data.CDN_GLOBAL_URL],
+      ] as const) {
+        if (rawUrl && new URL(rawUrl).hostname.toLowerCase() === frontendHost) {
+          throw new Error(
+            `${label} cannot reuse the primary website hostname (${frontendHost}). Use a dedicated CDN subdomain.`
+          );
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('dedicated CDN subdomain')) {
+        throw err;
+      }
+    }
   }
 }
 

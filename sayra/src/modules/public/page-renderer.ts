@@ -2,6 +2,7 @@ import { RobotsFollow, RobotsIndex } from '@prisma/client';
 import type { Page, SiteSettings } from '@prisma/client';
 import { renderPageSections } from '../../components/cms/PageRenderer';
 import { PageSectionInput, escapeHtml } from '../../components/cms/sections/sectionRenderers';
+import { buildCdnAssetUrl } from '../cdn/cdn.station';
 
 type PageRenderInput = {
   title?: string;
@@ -9,6 +10,7 @@ type PageRenderInput = {
   siteSettings?: SeoSiteSettingsInput | null;
   sections?: PageSectionInput[];
   pageId?: string;
+  cdnUrl?: string;
 };
 
 type SeoPageInput = Pick<
@@ -81,12 +83,33 @@ const buildRobotsMeta = ({
   return tokens.length ? tokens.join(', ') : undefined;
 };
 
+const sanitizeCdnUrl = (raw?: string): string => {
+  if (!raw || typeof raw !== 'string') {
+    return '';
+  }
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return '';
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return trimmed;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+};
+
 export const buildSeoMeta = ({
   page,
   siteSettings,
+  cdnUrl,
 }: {
   page: SeoPageInput;
   siteSettings?: SeoSiteSettingsInput | null;
+  cdnUrl?: string;
 }): SeoMeta => {
   const baseTitle = page.seoTitle ?? siteSettings?.defaultSeoTitle ?? page.title ?? 'Preview';
   const description = page.seoDescription ?? siteSettings?.defaultSeoDescription ?? undefined;
@@ -94,7 +117,9 @@ export const buildSeoMeta = ({
     page.ogTitle ?? page.seoTitle ?? siteSettings?.defaultSeoTitle ?? page.title ?? 'Preview';
   const ogDescription =
     page.ogDescription ?? page.seoDescription ?? siteSettings?.defaultSeoDescription ?? undefined;
-  const ogImageUrl = page.ogImageUrl ?? siteSettings?.defaultOgImageUrl ?? undefined;
+  const rawOgImageUrl = page.ogImageUrl ?? siteSettings?.defaultOgImageUrl ?? undefined;
+  const safeCdn = sanitizeCdnUrl(cdnUrl);
+  const ogImageUrl = rawOgImageUrl && safeCdn ? buildCdnAssetUrl(rawOgImageUrl, safeCdn) : rawOgImageUrl;
   const robots = buildRobotsMeta({
     robotsIndex: page.robotsIndex ?? siteSettings?.robotsIndex,
     robotsFollow: page.robotsFollow ?? siteSettings?.robotsFollow,
@@ -150,7 +175,9 @@ export const renderPageDocument = ({
   siteSettings,
   sections,
   pageId,
+  cdnUrl,
 }: PageRenderInput) => {
+  const safeCdnUrl = sanitizeCdnUrl(cdnUrl);
   const resolvedPage = page ?? ({
     title: title ?? 'Preview',
     seoTitle: null,
@@ -163,13 +190,14 @@ export const renderPageDocument = ({
     robotsFollow: RobotsFollow.FOLLOW,
     structuredDataJson: null,
   } as SeoPageInput);
-  const seoMeta = buildSeoMeta({ page: resolvedPage, siteSettings });
+  const seoMeta = buildSeoMeta({ page: resolvedPage, siteSettings, cdnUrl: safeCdnUrl });
 
   return `<!doctype html>
 <html lang="fa" dir="rtl">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    ${safeCdnUrl ? `<meta name="playnest-cdn-url" content="${escapeHtml(safeCdnUrl)}" />` : ''}
     ${renderSeoMeta(seoMeta)}
     <style>
       body {
@@ -405,6 +433,11 @@ export const renderPageDocument = ({
       </div>
       <script>
         (function() {
+          var cdnBaseUrl = ${safeCdnUrl ? JSON.stringify(safeCdnUrl).replace(/</g, '\\u003c') : '""'};
+          if (cdnBaseUrl) {
+            window.__PLAYNEST_CDN_URL__ = cdnBaseUrl;
+          }
+
           var sliderElem = document.getElementById('playnest-ad-slider');
           var wrapper = document.getElementById('ad-slides-wrapper');
           var dotsElem = document.getElementById('ad-slider-dots');
@@ -430,6 +463,26 @@ export const renderPageDocument = ({
             return '';
           }
 
+          function safeAdImageUrl(raw) {
+            var safe = safeAdUrl(raw);
+            if (!safe || !cdnBaseUrl) return safe;
+            var lower = safe.toLowerCase();
+            if (
+              safe.charAt(0) === '/' &&
+              safe.charAt(1) !== '/' &&
+              lower.indexOf('..') === -1 &&
+              lower.indexOf('/tickets/') === -1 &&
+              lower.indexOf('/verification/') === -1 &&
+              (lower.indexOf('/uploads/') === 0 ||
+                lower.indexOf('/media/') === 0 ||
+                lower.indexOf('/static/') === 0 ||
+                lower.indexOf('/blog_media/') === 0)
+            ) {
+              return cdnBaseUrl + safe;
+            }
+            return safe;
+          }
+
           function renderSlider(ads) {
             if (!ads || !ads.length) return;
             slidesCount = ads.length;
@@ -448,7 +501,7 @@ export const renderPageDocument = ({
               }
 
               var img = document.createElement('img');
-              img.src = safeAdUrl(ad.bannerUrl) || 'https://picsum.photos/seed/adfallback/1200/450';
+              img.src = safeAdImageUrl(ad.bannerUrl) || 'https://picsum.photos/seed/adfallback/1200/450';
               img.alt = ad.title || '';
               img.addEventListener('error', function() {
                 if (img.dataset.fallbackApplied) return;

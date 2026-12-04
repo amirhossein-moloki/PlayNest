@@ -7,6 +7,7 @@ import {
   setPublicCacheHeaders,
   withPublicCache,
 } from '../../common/utils/publicCache';
+import { CdnStation } from '../cdn/cdn.station';
 
 type PublicPageRequest = Request<{ gamingCenterSlug: string; pageSlug?: string }> & {
   tenant?: { gamingCenterId: string; gamingCenterSlug?: string };
@@ -21,13 +22,16 @@ export async function getPublicGamingCenterHome(req: PublicPageRequest, res: Res
 
   if (isHtmlExpected) {
     try {
+      const cdn = await CdnStation.selectCdnForRequest(req);
       const result = await PagesPublicStation.getGamingCenterHome(
         gamingCenterSlug,
-        req.tenant?.gamingCenterId
+        req.tenant?.gamingCenterId,
+        { cdnUrl: cdn.cdn_url }
       );
 
       res.setHeader('ETag', result.eTag);
       res.setHeader('Last-Modified', result.lastModified);
+      res.setHeader('Cache-Control', 'private, no-cache');
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       res.status(200).type('html').send(result.html);
       return;
@@ -56,6 +60,7 @@ export async function getPublicPage(req: PublicPageRequest, res: Response) {
     return;
   }
 
+  const cdn = await CdnStation.selectCdnForRequest(req);
   const result = await PagesPublicStation.getPage(
     pageSlug,
     gamingCenterSlug,
@@ -63,7 +68,8 @@ export async function getPublicPage(req: PublicPageRequest, res: Response) {
     {
       ifNoneMatch: req.headers['if-none-match'] as string,
       ifModifiedSince: req.headers['if-modified-since'] as string,
-    }
+    },
+    { cdnUrl: cdn.cdn_url }
   );
 
   switch (result.type) {
@@ -76,6 +82,7 @@ export async function getPublicPage(req: PublicPageRequest, res: Response) {
   case 'RENDER':
     res.setHeader('ETag', result.eTag);
     res.setHeader('Last-Modified', result.lastModified);
+    res.setHeader('Cache-Control', 'private, no-cache');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.status(200).type('html').send(result.html);
     break;

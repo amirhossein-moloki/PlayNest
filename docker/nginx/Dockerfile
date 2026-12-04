@@ -1,7 +1,7 @@
 FROM nginx:stable-alpine
 
 # Set envsubst filter to only replace explicit app variables (prevents stripping nginx variables like $host, $remote_addr)
-ENV NGINX_ENVSUBST_FILTER="^(MEDIA_LOCAL_PUBLIC_PATH|PLAYNEST_DOMAIN|BLOG_DOMAIN|API_DOMAIN|INTERNAL_SSR_SECRET)$"
+ENV NGINX_ENVSUBST_FILTER="^(MEDIA_LOCAL_PUBLIC_PATH|PLAYNEST_DOMAIN|BLOG_DOMAIN|API_DOMAIN|INTERNAL_SSR_SECRET|CDN_IR_DOMAIN|CDN_GLOBAL_DOMAIN|CDN_CORS_ALLOWED_ORIGIN|CDN_ORIGIN_VERIFY_SECRET)$"
 
 # Remove default configuration
 RUN rm /etc/nginx/conf.d/default.conf

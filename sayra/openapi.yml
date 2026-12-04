@@ -5907,6 +5907,77 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ShortLinkDomainRule'
+    CdnConfigData:
+      type: object
+      required:
+      - cdn_url
+      - cdnUrl
+      - region
+      - country
+      - fallback
+      - source
+      - assetPaths
+      properties:
+        cdn_url:
+          type: string
+          description: Selected CDN base URL (snake_case compatibility field)
+          example: https://ir-cdn.example.com
+        cdnUrl:
+          type: string
+          description: Selected CDN base URL (camelCase field)
+          example: https://ir-cdn.example.com
+        region:
+          type: string
+          enum:
+          - ir
+          - global
+          example: ir
+        country:
+          type: string
+          nullable: true
+          description: ISO 3166-1 alpha-2 country code resolved from GeoIP, or null when fallback is used
+          example: IR
+        fallback:
+          type: boolean
+          description: True when GeoIP lookup was disabled, unroutable, or failed and the configured fallback region was selected
+          example: false
+        source:
+          type: string
+          enum:
+          - geoip
+          - default_fallback
+          example: geoip
+        assetPaths:
+          type: object
+          required:
+          - uploads
+          - media
+          - static
+          - blogMedia
+          properties:
+            uploads:
+              type: string
+              example: /uploads
+            media:
+              type: string
+              example: /media
+            static:
+              type: string
+              example: /static
+            blogMedia:
+              type: string
+              example: /blog_media
+    CdnConfigResponse:
+      type: object
+      required:
+      - success
+      - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/CdnConfigData'
 paths:
   /public/advertisements/slider:
     get:
@@ -8338,6 +8409,56 @@ paths:
           $ref: '#/components/responses/InternalServerError'
       operationId: get_health
       description: Health Check
+  /cdn/config:
+    get:
+      summary: Resolve visitor CDN base URL via backend GeoIP
+      description: Securely detects the visitor IP (only honoring forwarded headers from trusted reverse proxies), performs GeoIP country detection on the backend, and returns the Iranian CDN URL for IR visitors or the global Cloudflare CDN URL otherwise. Never caches client-specific selection publicly.
+      tags:
+      - System
+      security: []
+      responses:
+        '200':
+          description: Selected CDN configuration for the caller
+          headers:
+            Cache-Control:
+              description: Strictly disables shared/public caching for GeoIP-personalized output
+              schema:
+                type: string
+                example: private, no-store, no-cache, must-revalidate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CdnConfigResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+      operationId: get_cdn_config
+  /public/cdn/config:
+    get:
+      summary: Resolve visitor CDN base URL (Public alias)
+      description: Returns the GeoIP-selected Dual-CDN configuration for frontend asset resolution. Exposed at both `/api/public/cdn/config` and `/api/v1/public/cdn/config`.
+      tags:
+      - System
+      security: []
+      responses:
+        '200':
+          description: Selected CDN configuration for the caller
+          headers:
+            Cache-Control:
+              description: Strictly disables shared/public caching for GeoIP-personalized output
+              schema:
+                type: string
+                example: private, no-store, no-cache, must-revalidate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CdnConfigResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+      operationId: get_public_cdn_config
   /robots.txt:
     get:
       summary: Robots Exclusion Policy

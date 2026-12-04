@@ -78,6 +78,7 @@ import {
   publicWaitlistRouter,
 } from '../modules/waitlist/waitlist.routes';
 import { iranCalendarRouter } from '../modules/iran-calendar/iran-calendar.routes';
+import cdnRouter from '../modules/cdn/cdn.routes';
 import {
   gamingCenterShortLinkCampaignsRouter,
   gamingCenterShortLinksRouter,
@@ -92,6 +93,7 @@ const router = Router();
 
 // --- Existing Routes ---
 router.use('/health', healthRouter);
+router.use('/cdn', cdnRouter);
 router.use('/auth', authRouter);
 router.use('/locations', locationsRouter);
 router.use('/onboarding', onboardingRouter);
@@ -161,6 +163,7 @@ router.use('/gamingCenters/:gamingCenterId/ratings', privateReviewsRouter);
 // Public GamingCenter Root & Reviews
 router.use('/public/gamecenters', publicGameCentersV2Router);
 router.use('/public/search', publicSearchRouter);
+router.use('/public/cdn', cdnRouter);
 router.use('/public/gaming-centers', publicGamingCentersRouter);
 router.use('/public/gamingCenters', publicGamingCentersRouter);
 router.use('/public/gamingCenters/:gamingCenterSlug', publicGamingCenterRouter);

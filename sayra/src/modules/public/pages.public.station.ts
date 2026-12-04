@@ -20,7 +20,11 @@ export interface RedirectResult {
 }
 
 export const PagesPublicStation = {
-  async getGamingCenterHome(gamingCenterSlug?: string, tenantId?: string) {
+  async getGamingCenterHome(
+    gamingCenterSlug?: string,
+    tenantId?: string,
+    options?: { cdnUrl?: string }
+  ) {
     let gamingCenterId = tenantId;
 
     if (!gamingCenterId) {
@@ -45,13 +49,17 @@ export const PagesPublicStation = {
       siteSettings: (gamingCenter as { siteSettings: any } | null)?.siteSettings ?? null, // eslint-disable-line @typescript-eslint/no-explicit-any
       sections,
       pageId: page.id,
+      cdnUrl: options?.cdnUrl,
     });
 
     const updatedAt = page.updatedAt;
+    const eTagSuffix = options?.cdnUrl
+      ? `-${Buffer.from(options.cdnUrl).toString('base64url').slice(0, 8)}`
+      : '';
     return {
       type: 'RENDER' as const,
       html,
-      eTag: `W/"${updatedAt.getTime()}"`,
+      eTag: `W/"${updatedAt.getTime()}${eTagSuffix}"`,
       lastModified: updatedAt.toUTCString(),
     };
   },
@@ -60,7 +68,8 @@ export const PagesPublicStation = {
     pageSlug: string,
     gamingCenterSlug?: string,
     tenant?: { gamingCenterId: string; gamingCenterSlug?: string },
-    headers?: { ifNoneMatch?: string; ifModifiedSince?: string }
+    headers?: { ifNoneMatch?: string; ifModifiedSince?: string },
+    options?: { cdnUrl?: string }
   ): Promise<PageRenderResult | NotModifiedResult | RedirectResult> {
     let activeTenant = tenant;
 
@@ -79,7 +88,10 @@ export const PagesPublicStation = {
 
     if (page) {
       const updatedAt = page.updatedAt;
-      const eTag = `W/"${updatedAt.getTime()}"`;
+      const eTagSuffix = options?.cdnUrl
+        ? `-${Buffer.from(options.cdnUrl).toString('base64url').slice(0, 8)}`
+        : '';
+      const eTag = `W/"${updatedAt.getTime()}${eTagSuffix}"`;
       const lastModified = updatedAt.toUTCString();
 
       if (headers?.ifNoneMatch === eTag) {
@@ -99,6 +111,7 @@ export const PagesPublicStation = {
         siteSettings: (gamingCenter as { siteSettings: any } | null)?.siteSettings ?? null, // eslint-disable-line @typescript-eslint/no-explicit-any
         sections,
         pageId: page.id,
+        cdnUrl: options?.cdnUrl,
       });
 
       return {

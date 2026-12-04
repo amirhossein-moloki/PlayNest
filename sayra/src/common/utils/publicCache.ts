@@ -29,6 +29,7 @@ export function buildSortedCacheKey(prefix: string, params?: Record<string, unkn
 /**
  * Sets standard HTTP Cache-Control headers on read-only public API endpoints
  * so Cloudflare, CDNs, and Vercel ISR can cache origin responses safely.
+ * Never marks authenticated or credentialed responses as publicly cacheable.
  */
 export function setPublicCacheHeaders(
   res: Response,
@@ -36,6 +37,13 @@ export function setPublicCacheHeaders(
   sMaxAgeSec = 120,
   swrSec = 300
 ): void {
+  const req = res.req as { actor?: unknown; headers?: { authorization?: string } } | undefined;
+  if (req?.actor || req?.headers?.authorization) {
+    res.set('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+    res.set('Pragma', 'no-cache');
+    return;
+  }
+
   res.set(
     'Cache-Control',
     `public, max-age=${maxAgeSec}, s-maxage=${sMaxAgeSec}, stale-while-revalidate=${swrSec}`

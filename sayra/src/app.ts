@@ -11,6 +11,8 @@ import routes from './routes';
 import { publicGameCentersV2Router } from './modules/public-gamecenters/public-gamecenters.routes';
 import { publicSearchRouter } from './modules/search/search.routes';
 import { shortLinkRedirectRouter } from './modules/short-links/shortLinks.routes';
+import cdnRouter from './modules/cdn/cdn.routes';
+import { defaultApiCachePolicyMiddleware } from './common/middleware/cachePolicy';
 import { ADMIN_CONSTANTS } from './platform-admin/config/admin.constants';
 import healthRouter from './routes/health.routes';
 import { errorHandler } from './common/errors/errorHandler';
@@ -76,12 +78,40 @@ app.use(
 );
 app.use(cookieParser(ADMIN_CONSTANTS.COOKIE_SECRET));
 
-// Serve static files from the uploads directory
-app.use('/uploads', express.static('uploads'));
+// Serve static files from the uploads directory with immutable public CDN cache & CORS headers
+app.use(
+  '/uploads',
+  express.static('uploads', {
+    maxAge: '365d',
+    immutable: true,
+    etag: true,
+    acceptRanges: true,
+    setHeaders: (res) => {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Accept-Ranges', 'bytes');
+    },
+  })
+);
 
 // Serve ReDoc static assets (locally hosted for offline/intranet reliability)
 const redocAssetsPath = path.join(__dirname, 'public/redoc');
-app.use('/redoc-assets', express.static(redocAssetsPath));
+app.use(
+  '/redoc-assets',
+  express.static(redocAssetsPath, {
+    maxAge: '7d',
+    etag: true,
+    acceptRanges: true,
+    setHeaders: (res) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    },
+  })
+);
 
 import loggerMiddleware from './common/middleware/logger';
 
@@ -165,9 +195,14 @@ if (enableDocs) {
   app.use(['/api-docs', '/swagger', '/docs', '/redoc', '/openapi.yaml', '/openapi.json'], disabledDocsHandler);
 }
 
+// Fail-safe cache control policy for API & admin routes (authenticated/private routes never publicly cached)
+app.use('/api', defaultApiCachePolicyMiddleware);
+app.use(ADMIN_CONSTANTS.ROOT_PATH, defaultApiCachePolicyMiddleware);
+
 // API & Short-Link Redirect Routes
 app.use('/r', shortLinkRedirectRouter);
 app.use('/s', shortLinkRedirectRouter);
+app.use('/api/public/cdn', cdnRouter);
 app.use('/api/public/gamecenters', publicGameCentersV2Router);
 app.use('/api/public/search', publicSearchRouter);
 app.use('/api/v1', routes);
