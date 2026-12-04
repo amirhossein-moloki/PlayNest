@@ -101,7 +101,7 @@ export const revalidateAndSendGameCenterReminder = async (
 
   // 6. Verify target recipients are still valid
   const gamingCenter = reservation.gamingCenter;
-  if (!gamingCenter) {
+  if (!gamingCenter || !gamingCenter.id) {
     logger.warn({
       msg: 'GameCenter reminder skipped: gaming center not found',
       reservationId,
@@ -110,7 +110,7 @@ export const revalidateAndSendGameCenterReminder = async (
     return { sent: false, reason: 'NO_GAMING_CENTER' };
   }
 
-  const staffUsers = await prisma.user.findMany({
+  const rawStaffUsers = await prisma.user.findMany({
     where: {
       isActive: true,
       OR: [
@@ -119,6 +119,20 @@ export const revalidateAndSendGameCenterReminder = async (
       ],
       role: { in: [UserRole.MANAGER, UserRole.SUPERVISOR, UserRole.STAFF, UserRole.ADMIN] },
     },
+  });
+
+  const seenStaffIds = new Set<string>();
+  const staffUsers = rawStaffUsers.filter((staff) => {
+    if (!staff?.id || seenStaffIds.has(staff.id)) return false;
+    if (
+      Boolean(staff.gamingCenterId) &&
+      staff.gamingCenterId !== gamingCenter.id &&
+      staff.id !== gamingCenter.managerId
+    ) {
+      return false;
+    }
+    seenStaffIds.add(staff.id);
+    return true;
   });
 
   if (staffUsers.length === 0) {
@@ -365,28 +379,33 @@ export const processReservationRemindersBatch = async (options: ProcessReminders
         }).catch((err) => logger.warn({ err, customerAccountId: customerAccount.id }, 'Failed to create customer reminder in-app notification'));
       }
 
-      const staffUsers = await prisma.user.findMany({
-        where: {
-          gamingCenterId: gamingCenter.id,
-          role: 'MANAGER',
-          isActive: true,
-        },
-      });
-
-      for (const staff of staffUsers) {
-        await NotificationStation.notifyUser({
-          gamingCenterId: gamingCenter.id,
-          userId: staff.id,
-          type: NotificationType.RESERVATION_REMINDER,
-          templateKey: 'RESERVATION_REMINDER_STAFF',
-          templateParams: {
-            reservationId: reservation.id,
-            stationName,
-            timeStr,
+      if (gamingCenter?.id) {
+        const staffUsers = await prisma.user.findMany({
+          where: {
+            gamingCenterId: gamingCenter.id,
+            role: 'MANAGER',
+            isActive: true,
           },
-          language: getRecipientPreferredLanguage(staff),
-          metadata: { reservationId: reservation.id },
         });
+
+        for (const staff of staffUsers) {
+          if (Boolean(staff.gamingCenterId) && staff.gamingCenterId !== gamingCenter.id) {
+            continue;
+          }
+          await NotificationStation.notifyUser({
+            gamingCenterId: gamingCenter.id,
+            userId: staff.id,
+            type: NotificationType.RESERVATION_REMINDER,
+            templateKey: 'RESERVATION_REMINDER_STAFF',
+            templateParams: {
+              reservationId: reservation.id,
+              stationName,
+              timeStr,
+            },
+            language: getRecipientPreferredLanguage(staff),
+            metadata: { reservationId: reservation.id },
+          });
+        }
       }
 
       // Trigger GameCenter In-App reminder windows if applicable

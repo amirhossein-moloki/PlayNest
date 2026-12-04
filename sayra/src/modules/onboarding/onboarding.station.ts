@@ -485,6 +485,7 @@ export const OnboardingStation = {
       templateKey: 'NEW_GAME_CENTER_REGISTRATION',
       templateParams: {
         gameCenterName: result.gameCenter.name,
+        ownerName: result.manager.fullName || result.manager.phone || '',
       },
       entityType: 'GamingCenter',
       entityId: result.gameCenter.id,

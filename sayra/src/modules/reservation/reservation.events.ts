@@ -35,10 +35,13 @@ const notifyOwnerAndStaff = async (
   smsParams?: Array<{ name: string; value: string }>
 ) => {
   try {
+    const normalizedCenterId = typeof gamingCenterId === 'string' ? gamingCenterId.trim() : '';
+    if (!normalizedCenterId) return;
+
     const managers = (typeof prisma.user?.findMany === 'function'
       ? await prisma.user.findMany({
         where: {
-          gamingCenterId,
+          gamingCenterId: normalizedCenterId,
           role: UserRole.MANAGER,
           isActive: true,
         },
@@ -48,9 +51,12 @@ const notifyOwnerAndStaff = async (
     if (!Array.isArray(managers)) return;
 
     for (const manager of managers) {
+      if (Boolean(manager.gamingCenterId) && manager.gamingCenterId !== normalizedCenterId) {
+        continue;
+      }
       const language = getRecipientPreferredLanguage(manager);
       await NotificationStation.notifyUser({
-        gamingCenterId,
+        gamingCenterId: normalizedCenterId,
         userId: manager.id,
         type,
         templateKey,

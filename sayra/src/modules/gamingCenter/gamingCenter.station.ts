@@ -193,6 +193,7 @@ export const gamingCenterStation = {
       templateKey: 'NEW_GAME_CENTER_REGISTRATION',
       templateParams: {
         gameCenterName: gamingCenter.name,
+        ownerName: resolvedOwner?.fullName || '',
       },
       entityType: 'GamingCenter',
       entityId: gamingCenter.id,

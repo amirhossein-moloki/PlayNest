@@ -57,6 +57,7 @@ export const createTicket = async (data: {
           subject: ticket.subject,
         },
         gamingCenterId: data.gamingCenterId,
+        excludeUserId: data.userId,
         entityType: 'Ticket',
         entityId: ticket.id,
       });

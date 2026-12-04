@@ -274,40 +274,68 @@ describe('Notification System Full End-to-End Test Suite', () => {
     expect(inAppCallsForTicket).toHaveLength(0);
   });
 
-  // Requirement 6: Manager events reach authorized managers (In-App only)
-  it('6. Manager events reach authorized managers (ADMIN, Superuser, GameCenter MANAGER) via In-App only', async () => {
-    const authorizedManagers = [
-      { id: 'mgr-admin', role: UserRole.ADMIN, isSuperuser: true },
-      { id: 'mgr-center', role: UserRole.MANAGER, gamingCenterId: 'gc-600' },
+  // Requirement 6: Manager events enforce platform-only vs tenant-scoped isolation (In-App only)
+  it('6. Manager events notify only platform admins for NEW_GAME_CENTER_REGISTRATION and isolate tenant-scoped alerts via In-App only', async () => {
+    MockedPrisma.gamingCenter.findUnique.mockResolvedValue({
+      id: 'gc-600',
+      managerId: 'mgr-center',
+    });
+    const allUsers = [
+      { id: 'mgr-admin', role: UserRole.ADMIN, isSuperuser: true, gamingCenterId: null },
+      { id: 'mgr-center', role: UserRole.MANAGER, isSuperuser: false, gamingCenterId: 'gc-600' },
+      { id: 'mgr-other', role: UserRole.MANAGER, isSuperuser: false, gamingCenterId: 'gc-other' },
     ];
-    MockedPrisma.user.findMany.mockResolvedValue(authorizedManagers);
+    MockedPrisma.user.findMany.mockResolvedValue(allUsers);
     (MockedRepo as any).createNotificationsBatch.mockImplementation(async (items: any[]) =>
       items.map((data) => ({ id: `notif-${data.userId}`, ...data }))
     );
 
-    const notifications = await NotificationStation.notifyManagers({
+    // 6a. Platform-only NEW_GAME_CENTER_REGISTRATION must ONLY reach platform admins (never tenant managers)
+    const regNotifications = await NotificationStation.notifyManagers({
       type: NotificationType.NEW_GAME_CENTER_REGISTRATION,
       templateKey: 'NEW_GAME_CENTER_REGISTRATION',
-      templateParams: { gameCenterName: 'Tehran Cyber Arena' },
+      templateParams: { gameCenterName: 'Tehran Cyber Arena', ownerName: 'Ali' },
       gamingCenterId: 'gc-600',
     });
 
-    expect(notifications).toHaveLength(2);
-    expect((MockedRepo as any).createNotificationsBatch).toHaveBeenCalledTimes(1);
-    expect((MockedRepo as any).createNotificationsBatch).toHaveBeenCalledWith(
+    expect(regNotifications).toHaveLength(1);
+    expect((MockedRepo as any).createNotificationsBatch).toHaveBeenNthCalledWith(1, [
+      expect.objectContaining({
+        userId: 'mgr-admin',
+        category: NotificationCategory.MANAGER,
+        type: NotificationType.NEW_GAME_CENTER_REGISTRATION,
+      }),
+    ]);
+
+    // 6b. Tenant-scoped REFUND_REQUESTED for gc-600 reaches platform admins + gc-600 manager, never gc-other
+    const refundNotifications = await NotificationStation.notifyManagers({
+      type: NotificationType.REFUND_REQUESTED,
+      templateKey: 'REFUND_REQUESTED',
+      templateParams: { paymentId: 'pay-600', formattedAmount: '100000 IRR', reason: 'Duplicate charge' },
+      gamingCenterId: 'gc-600',
+    });
+
+    expect(refundNotifications).toHaveLength(2);
+    expect((MockedRepo as any).createNotificationsBatch).toHaveBeenNthCalledWith(
+      2,
       expect.arrayContaining([
         expect.objectContaining({
           userId: 'mgr-admin',
           category: NotificationCategory.MANAGER,
-          type: NotificationType.NEW_GAME_CENTER_REGISTRATION,
+          type: NotificationType.REFUND_REQUESTED,
         }),
         expect.objectContaining({
           userId: 'mgr-center',
           category: NotificationCategory.MANAGER,
-          type: NotificationType.NEW_GAME_CENTER_REGISTRATION,
+          type: NotificationType.REFUND_REQUESTED,
         }),
       ])
     );
+    const secondCallUserIds = ((MockedRepo as any).createNotificationsBatch.mock.calls[1][0] as any[]).map(
+      (item) => item.userId
+    );
+    expect(secondCallUserIds).not.toContain('mgr-other');
+
     // Manager events must be In-App only, never SMS
     expect(sendTemplateSmsSpy).not.toHaveBeenCalled();
     expect(sendDirectSmsSpy).not.toHaveBeenCalled();

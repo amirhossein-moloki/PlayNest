@@ -223,10 +223,12 @@ describe('GameCenter Notification System (Unit & Verification)', () => {
       );
     });
 
-    it('notifyManagers should deliver In-App notifications to platform admins and managers in a batch', async () => {
+    it('notifyManagers should deliver SYSTEM_ERROR only to platform admins and exclude tenant gaming center managers', async () => {
       MockedPrisma.user.findMany.mockResolvedValue([
-        { id: 'admin-1', role: UserRole.ADMIN, preferredLanguage: 'fa' },
-        { id: 'manager-2', role: UserRole.MANAGER, preferredLanguage: 'en' },
+        { id: 'admin-1', role: UserRole.ADMIN, gamingCenterId: null, preferredLanguage: 'fa' },
+        { id: 'super-2', role: UserRole.MANAGER, isSuperuser: true, preferredLanguage: 'en' },
+        { id: 'center-owner-9', role: UserRole.MANAGER, isSuperuser: false, gamingCenterId: 'gc-999' },
+        { id: 'center-admin-8', role: UserRole.ADMIN, isSuperuser: false, gamingCenterId: 'gc-888' },
       ]);
 
       (MockedRepo as any).createNotificationsBatch.mockImplementation(async (items: any[]) =>
@@ -242,22 +244,29 @@ describe('GameCenter Notification System (Unit & Verification)', () => {
         templateParams: { component: 'PaymentGateway', errorMessage: 'Timeout' },
       });
 
+      expect(MockedPrisma.user.findMany).toHaveBeenCalledWith({
+        where: {
+          isActive: true,
+          OR: [
+            { isSuperuser: true },
+            { role: UserRole.ADMIN, gamingCenterId: null },
+          ],
+        },
+      });
       expect(results).toHaveLength(2);
       expect((MockedRepo as any).createNotificationsBatch).toHaveBeenCalledTimes(1);
-      expect((MockedRepo as any).createNotificationsBatch).toHaveBeenCalledWith(
-        expect.arrayContaining([
-          expect.objectContaining({
-            userId: 'admin-1',
-            category: NotificationCategory.MANAGER,
-            type: NotificationType.SYSTEM_ERROR,
-          }),
-          expect.objectContaining({
-            userId: 'manager-2',
-            category: NotificationCategory.MANAGER,
-            type: NotificationType.SYSTEM_ERROR,
-          }),
-        ])
-      );
+      expect((MockedRepo as any).createNotificationsBatch).toHaveBeenCalledWith([
+        expect.objectContaining({
+          userId: 'admin-1',
+          category: NotificationCategory.MANAGER,
+          type: NotificationType.SYSTEM_ERROR,
+        }),
+        expect.objectContaining({
+          userId: 'super-2',
+          category: NotificationCategory.MANAGER,
+          type: NotificationType.SYSTEM_ERROR,
+        }),
+      ]);
     });
   });
 

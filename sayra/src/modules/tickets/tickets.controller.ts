@@ -46,10 +46,10 @@ export const createTicket = async (req: AppRequest, res: Response, next: NextFun
     const isUser = req.actor.actorType === 'USER';
     const ticket = await ticketStation.createTicket(
       {
+        ...req.body,
         customerAccountId: !isUser ? req.actor.id : undefined,
         userId: isUser ? req.actor.id : undefined,
         gamingCenterId: isUser ? req.actor.gamingCenterId : undefined,
-        ...req.body,
       },
       { ip: req.ip, userAgent: req.headers['user-agent'] as string }
     );

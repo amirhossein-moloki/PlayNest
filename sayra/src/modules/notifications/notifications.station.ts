@@ -73,6 +73,7 @@ export interface NotifyManagersInput {
   templateParams?: Record<string, string | number | undefined | null>;
   metadata?: Prisma.InputJsonValue;
   gamingCenterId?: string;
+  excludeUserId?: string;
   entityType?: string;
   entityId?: string;
 }
@@ -112,6 +113,19 @@ function inferNotificationCategory(type: NotificationType, explicitCategory?: No
     return NotificationCategory.MANAGER;
   }
   return NotificationCategory.GAME_CENTER;
+}
+
+const PLATFORM_ADMIN_ONLY_NOTIFICATION_TYPES = new Set<NotificationType>([
+  NotificationType.NEW_GAME_CENTER_REGISTRATION,
+  NotificationType.SYSTEM_ERROR,
+]);
+
+function isPlatformAdminUser(user: {
+  role?: UserRole | null;
+  isSuperuser?: boolean | null;
+  gamingCenterId?: string | null;
+}): boolean {
+  return Boolean(user.isSuperuser) || (user.role === UserRole.ADMIN && !user.gamingCenterId);
 }
 
 export const NotificationStation = {
@@ -567,26 +581,59 @@ export const NotificationStation = {
   },
 
   async notifyGameCenter(input: NotifyGameCenterInput) {
+    const gamingCenterId =
+      typeof input.gamingCenterId === 'string' ? input.gamingCenterId.trim() : '';
+    if (!gamingCenterId) {
+      logger.warn(
+        { type: input.type, entityType: input.entityType, entityId: input.entityId },
+        'notifyGameCenter skipped: missing gamingCenterId'
+      );
+      return [];
+    }
+
     const gamingCenter = await prisma.gamingCenter.findUnique({
-      where: { id: input.gamingCenterId },
+      where: { id: gamingCenterId },
       select: { managerId: true },
     });
+    if (!gamingCenter) {
+      logger.warn(
+        { gamingCenterId, type: input.type },
+        'notifyGameCenter skipped: target gamingCenter not found'
+      );
+      return [];
+    }
 
     const staffUsers = await prisma.user.findMany({
       where: {
         isActive: true,
         OR: [
-          { gamingCenterId: input.gamingCenterId },
-          ...(gamingCenter?.managerId ? [{ id: gamingCenter.managerId }] : []),
+          { gamingCenterId },
+          ...(gamingCenter.managerId ? [{ id: gamingCenter.managerId }] : []),
         ],
         role: { in: [UserRole.MANAGER, UserRole.SUPERVISOR, UserRole.STAFF, UserRole.ADMIN] },
       },
     });
 
+    const seenUserIds = new Set<string>();
+    const eligibleStaff = staffUsers.filter((user) => {
+      if (!user?.id || seenUserIds.has(user.id)) return false;
+      if (user.isActive === false) return false;
+      // Reject any cross-tenant user unless explicitly linked as this center's managerId
+      if (
+        Boolean(user.gamingCenterId) &&
+        user.gamingCenterId !== gamingCenterId &&
+        user.id !== gamingCenter.managerId
+      ) {
+        return false;
+      }
+      seenUserIds.add(user.id);
+      return true;
+    });
+
     const notifications = [];
-    for (const user of staffUsers) {
+    for (const user of eligibleStaff) {
       const notif = await this.notifyUser({
-        gamingCenterId: input.gamingCenterId,
+        gamingCenterId,
         userId: user.id,
         category: NotificationCategory.GAME_CENTER,
         type: input.type,
@@ -610,27 +657,78 @@ export const NotificationStation = {
       return [];
     }
 
-    const managers = (await prisma.user.findMany({
-      where: {
-        isActive: true,
-        OR: input.gamingCenterId
-          ? [
-              { role: UserRole.ADMIN },
-              { isSuperuser: true },
-              { gamingCenterId: input.gamingCenterId, role: UserRole.MANAGER },
-            ]
-          : [
-              { role: { in: [UserRole.ADMIN, UserRole.MANAGER] } },
-              { isSuperuser: true },
-            ],
-      },
-    })) || [];
+    const gamingCenterId =
+      typeof input.gamingCenterId === 'string' && input.gamingCenterId.trim().length > 0
+        ? input.gamingCenterId.trim()
+        : undefined;
+    const isPlatformOnlyType = PLATFORM_ADMIN_ONLY_NOTIFICATION_TYPES.has(input.type);
+
+    let centerManagerId: string | null = null;
+    if (
+      gamingCenterId &&
+      !isPlatformOnlyType &&
+      typeof prisma.gamingCenter?.findUnique === 'function'
+    ) {
+      const center = await prisma.gamingCenter.findUnique({
+        where: { id: gamingCenterId },
+        select: { managerId: true },
+      });
+      centerManagerId = center?.managerId ?? null;
+    }
+
+    // Platform admins receive platform-level events; tenant MANAGER accounts are only
+    // targeted when a specific non-platform-only gamingCenterId is provided.
+    const recipientFilters: Prisma.UserWhereInput[] = [
+      { isSuperuser: true },
+      { role: UserRole.ADMIN, gamingCenterId: null },
+    ];
+    if (gamingCenterId && !isPlatformOnlyType) {
+      recipientFilters.push({
+        gamingCenterId,
+        role: { in: [UserRole.MANAGER, UserRole.ADMIN] },
+      });
+      if (centerManagerId) {
+        recipientFilters.push({ id: centerManagerId });
+      }
+    }
+
+    const managers =
+      (await prisma.user.findMany({
+        where: {
+          isActive: true,
+          OR: recipientFilters,
+        },
+      })) || [];
 
     if (!Array.isArray(managers) || managers.length === 0) {
       return [];
     }
 
-    const payloads = managers.map((manager) => {
+    const seenIds = new Set<string>();
+    const eligibleManagers = managers.filter((manager) => {
+      if (!manager?.id || seenIds.has(manager.id)) return false;
+      if (manager.isActive === false) return false;
+      if (input.excludeUserId && manager.id === input.excludeUserId) return false;
+
+      const isPlatformAdmin = isPlatformAdminUser(manager);
+      if (isPlatformOnlyType || !gamingCenterId) {
+        if (!isPlatformAdmin) return false;
+      } else {
+        const belongsToTargetCenter =
+          manager.gamingCenterId === gamingCenterId ||
+          (centerManagerId !== null && manager.id === centerManagerId);
+        if (!isPlatformAdmin && !belongsToTargetCenter) return false;
+      }
+
+      seenIds.add(manager.id);
+      return true;
+    });
+
+    if (eligibleManagers.length === 0) {
+      return [];
+    }
+
+    const payloads = eligibleManagers.map((manager) => {
       let resolvedTitle = input.title || '';
       let resolvedMessage = input.message || '';
       let resolvedMetadata = input.metadata;
