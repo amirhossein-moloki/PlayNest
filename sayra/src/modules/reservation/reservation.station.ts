@@ -43,6 +43,7 @@ import {
 } from '../discounts/discounts.station';
 import { calculateBasePrice } from '../../common/utils/money';
 import {
+  assertNotManagerPublicBooking,
   validateLeadTime,
   validateOperatingHours,
   validateStationAvailability,
@@ -534,6 +535,12 @@ export const reservationStation = {
             code: 'ONLINE_RESERVATION_DISABLED',
           });
         }
+
+        await assertNotManagerPublicBooking({
+          actor: input.actor,
+          customerPhone: input.customer.phone,
+          client: tx,
+        });
 
         const startTime = new Date(input.startTime);
         validateLeadTime(startTime, gamingCenter.settings?.minAdvanceBookingMinutes ?? 30);

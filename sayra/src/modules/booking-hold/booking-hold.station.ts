@@ -20,7 +20,11 @@ import { discountsStation } from '../discounts/discounts.station';
 import { calculateBasePrice } from '../../common/utils/money';
 import { normalizePhone } from '../../common/utils/phone';
 import { AuthRepository } from '../auth/auth.repository';
-import { validateLeadTime, validateOperatingHours } from '../reservation/reservation.validation';
+import {
+  assertNotManagerPublicBooking,
+  validateLeadTime,
+  validateOperatingHours,
+} from '../reservation/reservation.validation';
 import { PaymentsRepo } from '../payments/payments.repo';
 import { PaymentProviderFactory } from '../payments/providers';
 import { LedgerRepo } from '../payments/ledger.repo';
@@ -79,6 +83,11 @@ export const BookingHoldStation = {
         code: 'ONLINE_RESERVATION_DISABLED',
       });
     }
+
+    await assertNotManagerPublicBooking({
+      actor: input.actor,
+      customerPhone: input.customer.phone,
+    });
 
     const startTime = new Date(input.startTime);
     if (isBefore(startTime, new Date())) {

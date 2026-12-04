@@ -19,6 +19,7 @@ import {
 } from '@prisma/client';
 import { GroupBookingRepo } from './group-booking.repo';
 import { ReservationRepo } from '../reservation/reservation.repo';
+import { assertNotManagerPublicBooking } from '../reservation/reservation.validation';
 import { ReservationStateMachine } from '../reservation/reservation.state-machine';
 import { AuthRepository } from '../auth/auth.repository';
 import { discountsStation } from '../discounts/discounts.station';
@@ -493,6 +494,11 @@ export const GroupBookingStation = {
         code: 'ONLINE_RESERVATION_DISABLED',
       });
     }
+
+    await assertNotManagerPublicBooking({
+      actor: input.actor,
+      customerPhone: input.customer.phone,
+    });
 
     const startTime = new Date(input.startTime);
     if (isBefore(startTime, new Date())) {

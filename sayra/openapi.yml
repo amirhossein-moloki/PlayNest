@@ -6800,6 +6800,8 @@ paths:
                         type: string
         '400':
           description: Validation error or insufficient wallet balance (hold is released on payment failure)
+        '403':
+          description: Forbidden - Online booking disabled, center inactive, or gaming center manager booking blocked (MANAGER_BOOKING_NOT_ALLOWED)
         '409':
           description: Slot not available or overlaps with a temporary closure (SLOT_NOT_AVAILABLE / CENTER_CLOSED)
         '500':
@@ -12150,7 +12152,7 @@ paths:
         '400':
           description: Validation error or insufficient wallet balance (INSUFFICIENT_WALLET_BALANCE; transaction rolled back without creating reservation)
         '403':
-          description: Forbidden - Online booking disabled, center inactive, or unauthorized wallet access (UNAUTHORIZED_WALLET_ACCESS)
+          description: Forbidden - Online booking disabled, center inactive, gaming center manager booking blocked (MANAGER_BOOKING_NOT_ALLOWED), or unauthorized wallet access (UNAUTHORIZED_WALLET_ACCESS)
         '409':
           $ref: '#/components/responses/ConflictError'
       operationId: post_public_gamingCenters_gamingCenterSlug_reservation
@@ -22481,7 +22483,7 @@ paths:
         '400':
           description: Validation error or insufficient wallet balance (INSUFFICIENT_WALLET_BALANCE; transaction rolled back)
         '403':
-          description: Forbidden - Online booking disabled, center inactive, or unauthorized wallet access (UNAUTHORIZED_WALLET_ACCESS)
+          description: Forbidden - Online booking disabled, center inactive, gaming center manager booking blocked (MANAGER_BOOKING_NOT_ALLOWED), or unauthorized wallet access (UNAUTHORIZED_WALLET_ACCESS)
         '404':
           $ref: '#/components/responses/NotFoundError'
         '409':

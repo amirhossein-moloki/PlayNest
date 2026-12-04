@@ -1,8 +1,12 @@
 import { addMinutes, addDays, isBefore } from 'date-fns';
 import { formatInTimeZone, fromZonedTime, toZonedTime } from 'date-fns-tz';
+import { Prisma, SessionActorType, UserRole } from '@prisma/client';
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
 import { getZonedStartAndEnd } from '../../common/utils/date';
+import { normalizePhone } from '../../common/utils/phone';
+import { prisma } from '../../config/prisma';
+import { RequestActor } from '../../types/express';
 
 /**
  * Validates whether a requested reservation start time meets the minimum advance booking lead time.
@@ -295,5 +299,70 @@ export const validateStaffShiftHours = (
     throw new AppError('Selected time is not available.', httpStatus.CONFLICT, {
       code: 'SLOT_NOT_AVAILABLE',
     });
+  }
+};
+
+/**
+ * Prevents gaming center managers/owners from booking slots via public online reservation
+ * flows (whether at their own gaming center or any other gaming center).
+ */
+export const assertNotManagerPublicBooking = async (input: {
+  actor?: RequestActor;
+  customerPhone?: string;
+  client?: Prisma.TransactionClient | typeof prisma;
+}): Promise<void> => {
+  const { actor, customerPhone, client } = input;
+  const db = client ?? prisma;
+
+  if (actor?.actorType === SessionActorType.USER && actor.role === UserRole.MANAGER) {
+    throw new AppError(
+      'Gaming center managers are not allowed to make online reservations.',
+      httpStatus.FORBIDDEN,
+      { code: 'MANAGER_BOOKING_NOT_ALLOWED' }
+    );
+  }
+
+  const phones = new Set<string>();
+  if (customerPhone) {
+    const normalized = normalizePhone(customerPhone);
+    if (normalized) phones.add(normalized);
+  }
+
+  if (
+    actor?.actorType === SessionActorType.CUSTOMER &&
+    actor.id &&
+    typeof db?.customerAccount?.findUnique === 'function'
+  ) {
+    const actorCustomer = await db.customerAccount.findUnique({
+      where: { id: actor.id },
+      select: { phone: true },
+    });
+    if (actorCustomer?.phone) {
+      const normalizedActorPhone = normalizePhone(actorCustomer.phone);
+      if (normalizedActorPhone) phones.add(normalizedActorPhone);
+    }
+  }
+
+  const phonesToCheck = Array.from(phones);
+  if (phonesToCheck.length > 0 && typeof db?.user?.findFirst === 'function') {
+    const matchingManager = await db.user.findFirst({
+      where: {
+        isActive: true,
+        phone: { in: phonesToCheck },
+        OR: [
+          { role: UserRole.MANAGER },
+          { managedGamingCenter: { isNot: null } },
+        ],
+      },
+      select: { id: true },
+    });
+
+    if (matchingManager) {
+      throw new AppError(
+        'Gaming center managers are not allowed to make online reservations.',
+        httpStatus.FORBIDDEN,
+        { code: 'MANAGER_BOOKING_NOT_ALLOWED' }
+      );
+    }
   }
 };
