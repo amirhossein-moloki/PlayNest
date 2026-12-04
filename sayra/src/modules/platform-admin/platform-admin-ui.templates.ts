@@ -1817,17 +1817,24 @@ ${CLIENT_HTML_SANITIZE_HELPERS}
           return;
         }
         tbody.innerHTML = items.map(function(c) {
-          var valText = c.discountType === 'PERCENTAGE' ? (Number(c.percentage || 0) + '%') : (Number(c.amount || 0).toLocaleString() + ' IRR');
-          var badgeCls = c.isActive ? 'badge-success' : 'badge-danger';
-          var statusTxt = c.isActive ? 'ACTIVE' : 'INACTIVE';
+          var effectiveVal = c.discountValue != null ? c.discountValue : (c.discountType === 'PERCENTAGE' ? c.percentage : c.amount);
+          var valText = c.discountType === 'PERCENTAGE' ? (Number(effectiveVal || 0) + '%') : (Number(effectiveVal || 0).toLocaleString() + ' IRR');
+          var statusTxt = c.status || (c.isActive ? 'ACTIVE' : 'INACTIVE');
+          var badgeCls = statusTxt === 'ACTIVE'
+            ? 'badge-success'
+            : statusTxt === 'SCHEDULED'
+              ? 'badge-warning'
+              : statusTxt === 'EXPIRED'
+                ? 'badge-secondary'
+                : 'badge-danger';
 
           return '<tr>' +
             '<td><strong>' + escapeHtml(c.title) + '</strong></td>' +
-            '<td><code>' + escapeHtml(c.code) + '</code></td>' +
+            '<td><code>' + escapeHtml(c.code || '-') + '</code></td>' +
             '<td><span class="badge badge-primary">' + escapeHtml(c.discountType) + '</span></td>' +
             '<td>' + escapeHtml(valText) + '</td>' +
-            '<td>' + escapeHtml((Number(c.platformShareBps || 0) / 100) + '% Platform') + '</td>' +
-            '<td><span class="badge ' + badgeCls + '">' + statusTxt + '</span></td>' +
+            '<td>' + escapeHtml(c.fundingSource || 'PLATFORM') + '</td>' +
+            '<td><span class="badge ' + badgeCls + '">' + escapeHtml(statusTxt) + '</span></td>' +
             '<td><button class="btn btn-sm btn-danger" onclick="deleteCampaign(\\'' + escapeJsArg(c.id) + '\\')"><i class="fa-solid fa-trash"></i> Delete</button></td>' +
           '</tr>';
         }).join('');

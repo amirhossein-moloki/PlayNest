@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { SessionActorType } from '@prisma/client';
+import { CampaignStatus, SessionActorType } from '@prisma/client';
 import { AppRequest } from '../../types/express';
 import { discountsStation } from './discounts.station';
 import { invalidatePublicCacheByPrefix } from '../../common/utils/publicCache';
@@ -63,10 +63,12 @@ export const getCampaignById = async (req: AppRequest, res: Response) => {
 export const listCampaigns = async (req: AppRequest, res: Response) => {
   const { gamingCenterId } = req.params;
   const query = req.query as Record<string, string | undefined>;
+  const validStatuses = new Set<string>(Object.values(CampaignStatus));
   const result = await discountsStation.listCampaigns(gamingCenterId, {
     page: query.page ? Number(query.page) : 1,
     pageSize: query.pageSize ? Number(query.pageSize) : 20,
     isActive: query.isActive === 'true' ? true : query.isActive === 'false' ? false : undefined,
+    status: query.status && validStatuses.has(query.status) ? (query.status as CampaignStatus) : undefined,
   });
   res.ok(result.data, { pagination: result.meta });
 };
@@ -91,12 +93,17 @@ export const validatePromoCode = async (req: AppRequest, res: Response) => {
   const { gamingCenterId } = req.params;
   const body = req.body as ValidatePromoCodeInput;
 
+  const resolvedCustomerAccountId =
+    req.actor?.actorType === SessionActorType.CUSTOMER
+      ? req.actor.id
+      : body.customerAccountId;
+
   const result = await discountsStation.validateAndApplyPromoCode(
     gamingCenterId,
     body.code,
     body.stationId,
     body.basePrice,
-    body.customerAccountId,
+    resolvedCustomerAccountId,
     body.startTime ? new Date(body.startTime) : new Date(),
     false,
     undefined,

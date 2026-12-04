@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { DiscountFundingSource, Prisma, SessionActorType } from '@prisma/client';
+import { CampaignStatus, DiscountFundingSource, Prisma, SessionActorType } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
@@ -14,13 +14,19 @@ import {
   invalidateAllPublicDiscoveryCaches,
   invalidatePublicCacheByPrefix,
 } from '../../common/utils/publicCache';
+import {
+  computeEffectiveCampaignStatus,
+  getCampaignPerUserUsageLimit,
+  isCampaignExhausted,
+} from '../discounts/discount-lifecycle';
 
 function invalidateCampaignCaches() {
   void invalidateAllPublicDiscoveryCaches();
   void invalidatePublicCacheByPrefix('public:avail:');
 }
 
-function mapCampaignDto(c: any) {
+function mapCampaignDto(c: any, now: Date = new Date()) {
+  const effectiveStatus = computeEffectiveCampaignStatus(c, now);
   return {
     id: c.id,
     title: c.title || c.name,
@@ -47,11 +53,11 @@ function mapCampaignDto(c: any) {
     dailyStartTime: c.dailyStartTime ?? null,
     dailyEndTime: c.dailyEndTime ?? null,
     totalUsageLimit: c.totalUsageLimit ?? c.maxUsageCount,
-    perUserUsageLimit: c.perUserUsageLimit ?? c.maxUsagePerUser,
+    perUserUsageLimit: getCampaignPerUserUsageLimit(c),
     usedCount: c.currentUsageCount,
     startDate: c.startAt,
     endDate: c.endAt,
-    status: c.status || (c.isActive ? 'ACTIVE' : 'INACTIVE'),
+    status: effectiveStatus,
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     createdBy: c.createdByUserId ?? null,
@@ -73,29 +79,90 @@ export const PlatformCampaignsRepo = {
       sortOrder = 'desc',
     } = query;
 
+    const now = new Date();
+    if (typeof (prisma as any)?.discountCampaign?.updateMany === 'function') {
+      try {
+        await Promise.all([
+          (prisma as any).discountCampaign.updateMany({
+            where: {
+              deletedAt: null,
+              endAt: { lt: now },
+              OR: [
+                { status: { in: [CampaignStatus.ACTIVE, CampaignStatus.SCHEDULED] } },
+                { isActive: true },
+              ],
+            },
+            data: { status: CampaignStatus.EXPIRED, isActive: false },
+          }),
+          (prisma as any).discountCampaign.updateMany({
+            where: {
+              status: CampaignStatus.SCHEDULED,
+              deletedAt: null,
+              startAt: { lte: now },
+              endAt: { gte: now },
+            },
+            data: { status: CampaignStatus.ACTIVE, isActive: true },
+          }),
+        ]);
+      } catch {
+        // Non-fatal in mocked or read-only contexts
+      }
+    }
+
     const skip = (page - 1) * limit;
     const where: Prisma.DiscountCampaignWhereInput = {
       deletedAt: null,
     };
+    const andConditions: Prisma.DiscountCampaignWhereInput[] = [];
 
-    if (status) {
-      where.status = status;
+    if (status === CampaignStatus.EXPIRED) {
+      andConditions.push({
+        OR: [
+          { status: CampaignStatus.EXPIRED },
+          { endAt: { lt: now }, status: { not: CampaignStatus.INACTIVE } },
+        ],
+      });
+    } else if (status === CampaignStatus.ACTIVE) {
+      andConditions.push({
+        isActive: true,
+        startAt: { lte: now },
+        endAt: { gte: now },
+        OR: [{ status: CampaignStatus.ACTIVE }, { status: null }],
+      });
+    } else if (status === CampaignStatus.SCHEDULED) {
+      andConditions.push({
+        endAt: { gte: now },
+        OR: [
+          { status: CampaignStatus.SCHEDULED },
+          { status: CampaignStatus.ACTIVE, startAt: { gt: now } },
+        ],
+      });
+    } else if (status === CampaignStatus.INACTIVE) {
+      andConditions.push({ status: CampaignStatus.INACTIVE });
     }
+
     if (discountType) {
-      where.OR = [
-        { discountType },
-        { valueType: discountType },
-      ];
+      andConditions.push({
+        OR: [
+          { discountType },
+          { valueType: discountType },
+        ],
+      });
     }
     if (scopeType) {
       where.scopeType = scopeType;
     }
     if (search) {
-      where.OR = [
-        { title: { contains: search, mode: 'insensitive' } },
-        { name: { contains: search, mode: 'insensitive' } },
-        { code: { contains: search, mode: 'insensitive' } },
-      ];
+      andConditions.push({
+        OR: [
+          { title: { contains: search, mode: 'insensitive' } },
+          { name: { contains: search, mode: 'insensitive' } },
+          { code: { contains: search, mode: 'insensitive' } },
+        ],
+      });
+    }
+    if (andConditions.length > 0) {
+      where.AND = andConditions;
     }
     if (startDate) {
       where.startAt = { gte: new Date(startDate) };
@@ -121,7 +188,7 @@ export const PlatformCampaignsRepo = {
       (prisma as any).discountCampaign.count({ where }),
     ]);
 
-    const mappedItems = items.map(mapCampaignDto);
+    const mappedItems = items.map((item: any) => mapCampaignDto(item, now));
 
     return {
       items: mappedItems,
@@ -222,6 +289,26 @@ export const PlatformCampaignsStation = {
         ? (actor.id || (actor as any)?.actorId || null)
         : null;
 
+    const now = new Date();
+    const startAtDate = new Date(input.startDate);
+    const endAtDate = new Date(input.endDate);
+
+    let initialStatus: CampaignStatus;
+    let initialIsActive: boolean;
+    if (input.status === CampaignStatus.INACTIVE) {
+      initialStatus = CampaignStatus.INACTIVE;
+      initialIsActive = false;
+    } else if (endAtDate < now) {
+      initialStatus = CampaignStatus.EXPIRED;
+      initialIsActive = false;
+    } else if (startAtDate > now) {
+      initialStatus = CampaignStatus.SCHEDULED;
+      initialIsActive = false;
+    } else {
+      initialStatus = CampaignStatus.ACTIVE;
+      initialIsActive = true;
+    }
+
     const campaign = await PlatformCampaignsRepo.createCampaign({
       title: input.title,
       name: input.title,
@@ -251,12 +338,12 @@ export const PlatformCampaignsStation = {
       dailyEndTime: input.dailyEndTime ?? null,
       totalUsageLimit: input.totalUsageLimit,
       maxUsageCount: input.totalUsageLimit,
-      perUserUsageLimit: input.perUserUsageLimit,
-      maxUsagePerUser: input.perUserUsageLimit ?? 1,
-      startAt: new Date(input.startDate),
-      endAt: new Date(input.endDate),
-      status: input.status,
-      isActive: input.status === 'ACTIVE',
+      perUserUsageLimit: input.perUserUsageLimit ?? null,
+      maxUsagePerUser: input.perUserUsageLimit ?? 0,
+      startAt: startAtDate,
+      endAt: endAtDate,
+      status: initialStatus,
+      isActive: initialIsActive,
       createdByUserId,
     });
 
@@ -335,6 +422,36 @@ export const PlatformCampaignsStation = {
       }
     }
 
+    const nextStartAt = input.startDate ? new Date(input.startDate) : new Date(existing.startAt);
+    const nextEndAt = input.endDate ? new Date(input.endDate) : new Date(existing.endAt);
+    if (nextEndAt.getTime() <= nextStartAt.getTime()) {
+      throw new AppError('endDate must be strictly after startDate', httpStatus.BAD_REQUEST, {
+        code: 'INVALID_DATE_RANGE',
+      });
+    }
+
+    const now = new Date();
+    const previewCampaign = {
+      ...existing,
+      startAt: nextStartAt,
+      endAt: nextEndAt,
+      totalUsageLimit:
+        input.totalUsageLimit !== undefined ? input.totalUsageLimit : existing.totalUsageLimit,
+      maxUsageCount:
+        input.totalUsageLimit !== undefined ? input.totalUsageLimit : existing.maxUsageCount,
+      totalBudget: input.totalBudget !== undefined ? input.totalBudget : existing.totalBudget,
+    };
+
+    if (input.status === CampaignStatus.ACTIVE) {
+      if (nextEndAt < now || isCampaignExhausted(previewCampaign)) {
+        throw new AppError(
+          'Cannot activate an expired or exhausted campaign. Extend endDate or increase limits first.',
+          httpStatus.BAD_REQUEST,
+          { code: 'CAMPAIGN_EXPIRED_OR_EXHAUSTED' }
+        );
+      }
+    }
+
     const updateData: Prisma.DiscountCampaignUncheckedUpdateInput = {};
     if (input.title !== undefined) {
       updateData.title = input.title;
@@ -376,13 +493,44 @@ export const PlatformCampaignsStation = {
     }
     if (input.perUserUsageLimit !== undefined) {
       updateData.perUserUsageLimit = input.perUserUsageLimit;
-      updateData.maxUsagePerUser = input.perUserUsageLimit;
+      updateData.maxUsagePerUser = input.perUserUsageLimit ?? 0;
     }
-    if (input.startDate !== undefined) updateData.startAt = new Date(input.startDate);
-    if (input.endDate !== undefined) updateData.endAt = new Date(input.endDate);
+    if (input.startDate !== undefined) updateData.startAt = nextStartAt;
+    if (input.endDate !== undefined) updateData.endAt = nextEndAt;
+
     if (input.status !== undefined) {
-      updateData.status = input.status;
-      updateData.isActive = input.status === 'ACTIVE';
+      if (input.status === CampaignStatus.ACTIVE && nextStartAt > now) {
+        updateData.status = CampaignStatus.SCHEDULED;
+        updateData.isActive = false;
+      } else if (input.status === CampaignStatus.EXPIRED || input.status === CampaignStatus.INACTIVE) {
+        updateData.status = input.status;
+        updateData.isActive = false;
+      } else if (input.status === CampaignStatus.SCHEDULED) {
+        const shouldBeActive = nextStartAt <= now && nextEndAt >= now && !isCampaignExhausted(previewCampaign);
+        updateData.status = nextStartAt <= now ? (nextEndAt < now ? CampaignStatus.EXPIRED : CampaignStatus.ACTIVE) : CampaignStatus.SCHEDULED;
+        updateData.isActive = shouldBeActive;
+      } else {
+        updateData.status = input.status;
+        updateData.isActive = input.status === CampaignStatus.ACTIVE;
+      }
+    } else {
+      const wasManuallyInactive =
+        existing.status === CampaignStatus.INACTIVE ||
+        (existing.status == null && existing.isActive === false);
+      const hasLifecycleFieldChange =
+        input.startDate !== undefined ||
+        input.endDate !== undefined ||
+        input.totalUsageLimit !== undefined ||
+        input.totalBudget !== undefined;
+
+      if (!wasManuallyInactive && hasLifecycleFieldChange) {
+        const recomputed = computeEffectiveCampaignStatus(
+          { ...previewCampaign, status: CampaignStatus.ACTIVE, isActive: true },
+          now
+        );
+        updateData.status = recomputed;
+        updateData.isActive = recomputed === CampaignStatus.ACTIVE;
+      }
     }
 
     const updated = await PlatformCampaignsRepo.updateCampaign(id, updateData);

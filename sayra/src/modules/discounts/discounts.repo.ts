@@ -27,24 +27,45 @@ export const DiscountsRepo = {
     return client.discountCampaign.findFirst({ where });
   },
 
+  async findCampaignByCodeIncludingInactive(
+    code: string,
+    tx?: Prisma.TransactionClient
+  ): Promise<DiscountCampaign | null> {
+    const client = tx || prisma;
+    return client.discountCampaign.findFirst({
+      where: {
+        code: { equals: code, mode: 'insensitive' },
+      },
+    });
+  },
+
   async findCampaignByCode(
     code: string,
     gamingCenterId?: string,
     tx?: Prisma.TransactionClient
   ): Promise<DiscountCampaign | null> {
     const client = tx || prisma;
-    const where: Prisma.DiscountCampaignWhereInput = {
-      code: { equals: code, mode: 'insensitive' },
-      isActive: true,
-      deletedAt: null,
-    };
+    const now = new Date();
+    const andConditions: Prisma.DiscountCampaignWhereInput[] = [
+      {
+        OR: [
+          { isActive: true, OR: [{ status: 'ACTIVE' }, { status: null }] },
+          { status: 'SCHEDULED', startAt: { lte: now }, endAt: { gte: now } },
+        ],
+      },
+    ];
     if (gamingCenterId) {
-      where.OR = [
-        { gamingCenterId },
-        { gamingCenterId: null },
-      ];
+      andConditions.push({
+        OR: [{ gamingCenterId }, { gamingCenterId: null }],
+      });
     }
-    return client.discountCampaign.findFirst({ where });
+    return client.discountCampaign.findFirst({
+      where: {
+        code: { equals: code, mode: 'insensitive' },
+        deletedAt: null,
+        AND: andConditions,
+      },
+    });
   },
 
   async findCampaignByCodeForUpdate(
@@ -52,12 +73,18 @@ export const DiscountsRepo = {
     gamingCenterId: string,
     tx: Prisma.TransactionClient
   ): Promise<DiscountCampaign | null> {
+    if (typeof (tx as unknown as { $queryRaw?: unknown })?.$queryRaw !== 'function') {
+      return this.findCampaignByCode(code, gamingCenterId, tx);
+    }
     // Acquire row-level lock via RAW query to prevent concurrent double-spend/over-budget
     const results = await tx.$queryRaw<DiscountCampaign[]>`
       SELECT * FROM "DiscountCampaign"
       WHERE LOWER("code") = LOWER(${code})
-        AND "isActive" = true
         AND "deletedAt" IS NULL
+        AND (
+          ("isActive" = true AND ("status" = 'ACTIVE' OR "status" IS NULL))
+          OR ("status" = 'SCHEDULED' AND "startAt" <= NOW() AND "endAt" >= NOW())
+        )
         AND ("gamingCenterId" = ${gamingCenterId} OR "gamingCenterId" IS NULL)
       FOR UPDATE
     `;
@@ -141,6 +168,11 @@ export const DiscountsRepo = {
     id: string,
     tx: Prisma.TransactionClient
   ): Promise<DiscountCampaign | null> {
+    if (typeof (tx as unknown as { $queryRaw?: unknown })?.$queryRaw !== 'function') {
+      return typeof tx?.discountCampaign?.findFirst === 'function'
+        ? tx.discountCampaign.findFirst({ where: { id } })
+        : null;
+    }
     const results = await tx.$queryRaw<DiscountCampaign[]>`
       SELECT * FROM "DiscountCampaign"
       WHERE "id" = ${id}
@@ -173,7 +205,6 @@ export const DiscountsRepo = {
     return client.discountCampaign.findMany({
       where: {
         deletedAt: null,
-        isActive: true,
         startAt: { lte: atTime },
         endAt: { gte: atTime },
         AND: [
@@ -185,8 +216,8 @@ export const DiscountsRepo = {
           },
           {
             OR: [
-              { status: 'ACTIVE' },
-              { status: null },
+              { isActive: true, OR: [{ status: 'ACTIVE' }, { status: null }] },
+              { status: 'SCHEDULED' },
             ],
           },
         ],

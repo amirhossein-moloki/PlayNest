@@ -718,7 +718,9 @@ describe('Deep Audit & Fix: Discounts, Campaigns, Checkout, Payment, Settlement 
       jest.spyOn(LedgerRepo, 'createCollectionEntry').mockResolvedValue({ id: 'led-1' } as any);
 
       await PaymentsRepo.handleSuccessfulPayment(txSuccess, 'pay-cb-1', 'REF123');
-      expect(redeemSpy).toHaveBeenCalledWith('res-cb-1', undefined, txSuccess);
+      expect(redeemSpy).toHaveBeenCalledWith('res-cb-1', undefined, txSuccess, {
+        allowExpiredHold: true,
+      });
 
       // Now test handleFailedPayment with cancelReservation: false (retry superseding old payment)
       const txFailRetry: any = {

@@ -7,6 +7,7 @@ import { reservationExpiryWorker } from './reservationExpiry.worker';
 import { waitlistExpiryWorker } from './waitlistExpiry.worker';
 import { bookingHoldExpiryWorker } from './bookingHoldExpiry.worker';
 import { advertisementExpiryWorker } from './advertisementExpiry.worker';
+import { discountExpiryWorker } from './discountExpiry.worker';
 import { reservationRemindersWorker } from './reservationReminders.worker';
 import { integrationWebhookWorker } from './integrationWebhook.worker';
 import { shortLinkClicksWorker } from './shortLinkClicks.worker';
@@ -33,6 +34,7 @@ export const initWorkers = () => {
   waitlistExpiryWorker.start();
   bookingHoldExpiryWorker.start();
   advertisementExpiryWorker.start();
+  discountExpiryWorker.start();
   integrationWebhookWorker.start();
   startQueueMonitor();
 };
@@ -42,6 +44,7 @@ export const stopWorkers = async () => {
   stopQueueMonitor();
   await Promise.allSettled([
     advertisementExpiryWorker.stop(),
+    discountExpiryWorker.stop(),
     reservationExpiryWorker.stop(),
     reservationRemindersWorker.stop(),
     waitlistExpiryWorker.stop(),

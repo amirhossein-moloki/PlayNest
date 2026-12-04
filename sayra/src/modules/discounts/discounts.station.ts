@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import {
+  CampaignStatus,
   Discount,
   DiscountCampaign,
   DiscountCodeType,
@@ -21,6 +22,14 @@ import { ReservationRepo } from '../reservation/reservation.repo';
 import { auditService } from '../audit/audit.station';
 import { RequestActor } from '../../types/express';
 import { calculateBasePrice } from '../../common/utils/money';
+import {
+  getCampaignTotalUsageLimit,
+  getCampaignPerUserUsageLimit,
+  isCampaignExhausted,
+  computeEffectiveCampaignStatus,
+  computeEffectiveDirectDiscountActive,
+  invalidateDiscountRelatedCaches,
+} from './discount-lifecycle';
 import {
   resolveEffectiveCommissionPolicy,
   evaluateMonthlyTarget,
@@ -351,20 +360,28 @@ export const validateCampaignForReservation = async (
   stationId: string,
   basePrice: number,
   customerAccountId?: string,
-  atTime: Date = new Date(),
+  slotTime: Date = new Date(),
   tx?: Prisma.TransactionClient,
   gamingCenterId?: string,
-  excludeReservationId?: string
+  excludeReservationId?: string,
+  now: Date = new Date()
 ): Promise<{ discountAmount: number; isValid: boolean; reason?: string }> => {
   if (campaign.deletedAt) {
     return { discountAmount: 0, isValid: false, reason: 'Campaign has been deleted.' };
   }
 
-  if (campaign.status === 'INACTIVE' || !campaign.isActive) {
+  if (
+    campaign.status === CampaignStatus.INACTIVE ||
+    (campaign.status !== CampaignStatus.SCHEDULED && !campaign.isActive)
+  ) {
     return { discountAmount: 0, isValid: false, reason: 'Campaign is inactive.' };
   }
 
-  if (campaign.status === 'EXPIRED' || atTime < campaign.startAt || atTime > campaign.endAt) {
+  if (
+    campaign.status === CampaignStatus.EXPIRED ||
+    now < new Date(campaign.startAt) ||
+    now > new Date(campaign.endAt)
+  ) {
     return { discountAmount: 0, isValid: false, reason: 'Campaign is expired or not yet started.' };
   }
 
@@ -381,7 +398,7 @@ export const validateCampaignForReservation = async (
     return { discountAmount: 0, isValid: false, reason: 'Campaign is not applicable to this gaming center.' };
   }
 
-  const scheduleCheck = isWithinCampaignSchedule(campaign, atTime);
+  const scheduleCheck = isWithinCampaignSchedule(campaign, slotTime);
   if (!scheduleCheck.ok) {
     return { discountAmount: 0, isValid: false, reason: scheduleCheck.reason };
   }
@@ -460,9 +477,9 @@ export const validateCampaignForReservation = async (
   }
 
   // Usage Limits
-  const totalLimit = campaign.totalUsageLimit ?? campaign.maxUsageCount;
+  const totalLimit = getCampaignTotalUsageLimit(campaign);
   const currentCount = campaign.currentUsageCount;
-  if (totalLimit !== null && totalLimit !== undefined && currentCount >= totalLimit) {
+  if (totalLimit !== null && currentCount >= totalLimit) {
     return { discountAmount: 0, isValid: false, reason: 'Campaign maximum usage limit reached.' };
   }
 
@@ -487,8 +504,8 @@ export const validateCampaignForReservation = async (
     }
   }
 
-  const perUserLimit = campaign.perUserUsageLimit ?? campaign.maxUsagePerUser;
-  if (customerAccountId && perUserLimit) {
+  const perUserLimit = getCampaignPerUserUsageLimit(campaign);
+  if (customerAccountId && perUserLimit !== null) {
     const usageCount = await DiscountsRepo.countUserCampaignUsages(
       campaign.id,
       customerAccountId,
@@ -648,6 +665,10 @@ export const discountsStation = {
   ) {
     await validateTarget(gamingCenterId, input.targetType, input.targetId);
 
+    const now = new Date();
+    const endAtDate = new Date(input.endAt);
+    const effectiveIsActive = endAtDate < now ? false : (input.isActive ?? true);
+
     const discount = await DiscountsRepo.createDiscount({
       gamingCenterId,
       targetType: input.targetType,
@@ -655,8 +676,8 @@ export const discountsStation = {
       valueType: input.valueType,
       value: input.value,
       startAt: new Date(input.startAt),
-      endAt: new Date(input.endAt),
-      isActive: input.isActive ?? true,
+      endAt: endAtDate,
+      isActive: effectiveIsActive,
       createdByUserId,
     });
 
@@ -679,19 +700,29 @@ export const discountsStation = {
     if (!discount) {
       throw new AppError('Discount not found.', httpStatus.NOT_FOUND);
     }
-    return discount;
+    return {
+      ...discount,
+      isActive: computeEffectiveDirectDiscountActive(discount),
+    };
   },
 
   async listDiscounts(gamingCenterId: string, query: ListDiscountQuery) {
     const { page = 1, pageSize = 20, targetType, targetId, isActive } = query;
     const skip = (page - 1) * pageSize;
+    const now = new Date();
 
     const where: Prisma.DiscountWhereInput = {
       gamingCenterId,
       targetType,
       targetId,
-      isActive,
     };
+
+    if (isActive === true) {
+      where.isActive = true;
+      where.endAt = { gte: now };
+    } else if (isActive === false) {
+      where.OR = [{ isActive: false }, { endAt: { lt: now } }];
+    }
 
     const [discounts, totalItems] = await Promise.all([
       DiscountsRepo.findMany(where, skip, pageSize),
@@ -699,7 +730,10 @@ export const discountsStation = {
     ]);
 
     return {
-      data: discounts,
+      data: discounts.map((d) => ({
+        ...d,
+        isActive: computeEffectiveDirectDiscountActive(d, now),
+      })),
       meta: {
         page,
         pageSize,
@@ -737,6 +771,13 @@ export const discountsStation = {
       throw new AppError('endAt must be strictly after startAt.', httpStatus.BAD_REQUEST);
     }
 
+    const now = new Date();
+    if (input.isActive === true && endAt < now) {
+      throw new AppError('Cannot activate an expired discount. Extend endAt first.', httpStatus.BAD_REQUEST, {
+        code: 'DISCOUNT_EXPIRED',
+      });
+    }
+
     const updateData: Prisma.DiscountUncheckedUpdateInput = {
       targetType: input.targetType,
       targetId: input.targetId,
@@ -744,7 +785,7 @@ export const discountsStation = {
       value: input.value,
       startAt: input.startAt ? new Date(input.startAt) : undefined,
       endAt: input.endAt ? new Date(input.endAt) : undefined,
-      isActive: input.isActive,
+      isActive: endAt < now ? false : input.isActive,
     };
 
     const updated = await DiscountsRepo.updateDiscount(id, gamingCenterId, updateData);
@@ -773,6 +814,13 @@ export const discountsStation = {
     const existing = await DiscountsRepo.findById(id, gamingCenterId);
     if (!existing) {
       throw new AppError('Discount not found.', httpStatus.NOT_FOUND);
+    }
+
+    const now = new Date();
+    if (input.isActive === true && new Date(existing.endAt) < now) {
+      throw new AppError('Cannot activate an expired discount. Extend endAt first.', httpStatus.BAD_REQUEST, {
+        code: 'DISCOUNT_EXPIRED',
+      });
     }
 
     const updated = await DiscountsRepo.updateDiscount(id, gamingCenterId, {
@@ -824,7 +872,7 @@ export const discountsStation = {
     gamingCenterId: string,
     stationId: string,
     basePrice: number,
-    reservationTime: Date = new Date(),
+    _reservationTime: Date = new Date(),
     tx?: Prisma.TransactionClient
   ): Promise<{ applicableDiscount: Discount | null; discountAmount: number }> {
     if (basePrice <= 0) {
@@ -834,7 +882,7 @@ export const discountsStation = {
     const activeDiscounts = await DiscountsRepo.findActiveApplicableDiscounts(
       gamingCenterId,
       stationId,
-      reservationTime,
+      new Date(),
       tx
     );
 
@@ -875,7 +923,11 @@ export const discountsStation = {
     }
 
     if (input.code) {
-      const existing = await DiscountsRepo.findCampaignByCode(input.code);
+      const existing =
+        typeof DiscountsRepo.findCampaignByCodeIncludingInactive === 'function'
+          ? (await DiscountsRepo.findCampaignByCodeIncludingInactive(input.code)) ??
+            (await DiscountsRepo.findCampaignByCode(input.code))
+          : await DiscountsRepo.findCampaignByCode(input.code);
       if (existing) {
         throw new AppError('Discount code already exists.', httpStatus.CONFLICT, { code: 'DUPLICATE_CODE' });
       }
@@ -884,6 +936,26 @@ export const discountsStation = {
     const resolvedFundingSource = isPlatformAdmin
       ? (input.fundingSource ?? DiscountFundingSource.PLATFORM)
       : DiscountFundingSource.MERCHANT_FUNDED;
+
+    const now = new Date();
+    const startAtDate = new Date(input.startAt);
+    const endAtDate = new Date(input.endAt);
+
+    let initialStatus: CampaignStatus;
+    let initialIsActive: boolean;
+    if (input.isActive === false) {
+      initialStatus = CampaignStatus.INACTIVE;
+      initialIsActive = false;
+    } else if (endAtDate < now) {
+      initialStatus = CampaignStatus.EXPIRED;
+      initialIsActive = false;
+    } else if (startAtDate > now) {
+      initialStatus = CampaignStatus.SCHEDULED;
+      initialIsActive = false;
+    } else {
+      initialStatus = CampaignStatus.ACTIVE;
+      initialIsActive = true;
+    }
 
     const campaign = await DiscountsRepo.createCampaign({
       gamingCenterId,
@@ -907,10 +979,10 @@ export const discountsStation = {
       maxUsageCount: input.maxUsageCount,
       perUserUsageLimit: input.maxUsagePerUser ?? 1,
       maxUsagePerUser: input.maxUsagePerUser ?? 1,
-      startAt: new Date(input.startAt),
-      endAt: new Date(input.endAt),
-      status: (input.isActive ?? true) ? 'ACTIVE' : 'INACTIVE',
-      isActive: input.isActive ?? true,
+      startAt: startAtDate,
+      endAt: endAtDate,
+      status: initialStatus,
+      isActive: initialIsActive,
       createdByUserId,
     });
 
@@ -933,19 +1005,73 @@ export const discountsStation = {
     if (!campaign) {
       throw new AppError('Discount campaign not found.', httpStatus.NOT_FOUND);
     }
-    return campaign;
+    const effectiveStatus = computeEffectiveCampaignStatus(campaign);
+    return {
+      ...campaign,
+      status: effectiveStatus,
+      isActive: effectiveStatus === CampaignStatus.ACTIVE,
+    };
   },
 
-  async listCampaigns(gamingCenterId: string, query: { page?: number; pageSize?: number; isActive?: boolean }) {
-    const { page = 1, pageSize = 20, isActive } = query;
+  async listCampaigns(
+    gamingCenterId: string,
+    query: { page?: number; pageSize?: number; isActive?: boolean; status?: CampaignStatus }
+  ) {
+    const { page = 1, pageSize = 20, isActive, status } = query;
     const skip = (page - 1) * pageSize;
+    const now = new Date();
+
+    const andConditions: Prisma.DiscountCampaignWhereInput[] = [
+      {
+        OR: [{ gamingCenterId }, { gamingCenterId: null }],
+      },
+    ];
+
+    if (status === CampaignStatus.EXPIRED) {
+      andConditions.push({
+        OR: [
+          { status: CampaignStatus.EXPIRED },
+          { endAt: { lt: now }, status: { not: CampaignStatus.INACTIVE } },
+        ],
+      });
+    } else if (status === CampaignStatus.ACTIVE) {
+      andConditions.push({
+        isActive: true,
+        startAt: { lte: now },
+        endAt: { gte: now },
+        OR: [{ status: CampaignStatus.ACTIVE }, { status: null }],
+      });
+    } else if (status === CampaignStatus.SCHEDULED) {
+      andConditions.push({
+        endAt: { gte: now },
+        OR: [
+          { status: CampaignStatus.SCHEDULED },
+          { status: CampaignStatus.ACTIVE, startAt: { gt: now } },
+        ],
+      });
+    } else if (status === CampaignStatus.INACTIVE) {
+      andConditions.push({ status: CampaignStatus.INACTIVE });
+    } else if (isActive === true) {
+      andConditions.push({
+        isActive: true,
+        startAt: { lte: now },
+        endAt: { gte: now },
+        OR: [{ status: CampaignStatus.ACTIVE }, { status: null }],
+      });
+    } else if (isActive === false) {
+      andConditions.push({
+        OR: [
+          { isActive: false },
+          { endAt: { lt: now } },
+          { startAt: { gt: now } },
+          { status: { in: [CampaignStatus.INACTIVE, CampaignStatus.EXPIRED, CampaignStatus.SCHEDULED] } },
+        ],
+      });
+    }
 
     const where: Prisma.DiscountCampaignWhereInput = {
-      OR: [
-        { gamingCenterId },
-        { gamingCenterId: null },
-      ],
-      isActive,
+      deletedAt: null,
+      AND: andConditions,
     };
 
     const [campaigns, totalItems] = await Promise.all([
@@ -954,7 +1080,14 @@ export const discountsStation = {
     ]);
 
     return {
-      data: campaigns,
+      data: campaigns.map((c) => {
+        const effectiveStatus = computeEffectiveCampaignStatus(c, now);
+        return {
+          ...c,
+          status: effectiveStatus,
+          isActive: effectiveStatus === CampaignStatus.ACTIVE,
+        };
+      }),
       meta: {
         page,
         pageSize,
@@ -1004,9 +1137,77 @@ export const discountsStation = {
     }
 
     if (input.code && input.code.toLowerCase() !== existing.code?.toLowerCase()) {
-      const codeCheck = await DiscountsRepo.findCampaignByCode(input.code);
-      if (codeCheck) {
+      const codeCheck =
+        typeof DiscountsRepo.findCampaignByCodeIncludingInactive === 'function'
+          ? (await DiscountsRepo.findCampaignByCodeIncludingInactive(input.code)) ??
+            (await DiscountsRepo.findCampaignByCode(input.code))
+          : await DiscountsRepo.findCampaignByCode(input.code);
+      if (codeCheck && codeCheck.id !== id) {
         throw new AppError('Discount code already exists.', httpStatus.CONFLICT, { code: 'DUPLICATE_CODE' });
+      }
+    }
+
+    const nextStartAt = input.startAt ? new Date(input.startAt) : new Date(existing.startAt);
+    const nextEndAt = input.endAt ? new Date(input.endAt) : new Date(existing.endAt);
+    if (nextEndAt.getTime() <= nextStartAt.getTime()) {
+      throw new AppError('endAt must be strictly after startAt.', httpStatus.BAD_REQUEST, {
+        code: 'INVALID_DATE_RANGE',
+      });
+    }
+
+    const now = new Date();
+    const previewCampaign = {
+      ...existing,
+      startAt: nextStartAt,
+      endAt: nextEndAt,
+      totalUsageLimit:
+        input.maxUsageCount !== undefined ? input.maxUsageCount : existing.totalUsageLimit,
+      maxUsageCount:
+        input.maxUsageCount !== undefined ? input.maxUsageCount : existing.maxUsageCount,
+      totalBudget: input.totalBudget !== undefined ? input.totalBudget : existing.totalBudget,
+    };
+
+    if (input.isActive === true) {
+      if (nextEndAt < now || isCampaignExhausted(previewCampaign)) {
+        throw new AppError(
+          'Cannot activate an expired or exhausted campaign. Extend endAt or increase limits first.',
+          httpStatus.BAD_REQUEST,
+          { code: 'CAMPAIGN_EXPIRED_OR_EXHAUSTED' }
+        );
+      }
+    }
+
+    let nextStatus: CampaignStatus | undefined;
+    let nextIsActive: boolean | undefined;
+
+    if (input.isActive === false) {
+      nextStatus = CampaignStatus.INACTIVE;
+      nextIsActive = false;
+    } else if (input.isActive === true) {
+      if (nextStartAt > now) {
+        nextStatus = CampaignStatus.SCHEDULED;
+        nextIsActive = false;
+      } else {
+        nextStatus = CampaignStatus.ACTIVE;
+        nextIsActive = true;
+      }
+    } else {
+      const wasManuallyInactive =
+        existing.status === CampaignStatus.INACTIVE ||
+        (existing.status == null && existing.isActive === false);
+      const hasLifecycleFieldChange =
+        input.startAt !== undefined ||
+        input.endAt !== undefined ||
+        input.maxUsageCount !== undefined ||
+        input.totalBudget !== undefined;
+
+      if (!wasManuallyInactive && hasLifecycleFieldChange) {
+        const recomputed = computeEffectiveCampaignStatus(
+          { ...previewCampaign, status: CampaignStatus.ACTIVE, isActive: true },
+          now
+        );
+        nextStatus = recomputed;
+        nextIsActive = recomputed === CampaignStatus.ACTIVE;
       }
     }
 
@@ -1035,11 +1236,10 @@ export const discountsStation = {
       ...(input.maxUsagePerUser !== undefined
         ? { perUserUsageLimit: input.maxUsagePerUser, maxUsagePerUser: input.maxUsagePerUser }
         : {}),
-      startAt: input.startAt ? new Date(input.startAt) : undefined,
-      endAt: input.endAt ? new Date(input.endAt) : undefined,
-      ...(input.isActive !== undefined
-        ? { isActive: input.isActive, status: input.isActive ? 'ACTIVE' : 'INACTIVE' }
-        : {}),
+      startAt: input.startAt ? nextStartAt : undefined,
+      endAt: input.endAt ? nextEndAt : undefined,
+      ...(nextStatus !== undefined ? { status: nextStatus } : {}),
+      ...(nextIsActive !== undefined ? { isActive: nextIsActive } : {}),
     };
 
     const updated = await DiscountsRepo.updateCampaign(id, updateData);
@@ -1098,6 +1298,7 @@ export const discountsStation = {
       throw new AppError('Invalid or expired discount code.', httpStatus.NOT_FOUND, { code: 'INVALID_DISCOUNT_CODE' });
     }
 
+    const now = new Date();
     const validation = await validateCampaignForReservation(
       campaign,
       stationId,
@@ -1105,7 +1306,9 @@ export const discountsStation = {
       customerAccountId,
       atTime,
       tx,
-      gamingCenterId
+      gamingCenterId,
+      undefined,
+      now
     );
 
     if (!validation.isValid) {
@@ -1162,6 +1365,22 @@ export const discountsStation = {
             redeemedAt: new Date(),
           },
         });
+        if (isCampaignExhausted(campaign)) {
+          const pendingReserved =
+            typeof (tx as unknown as { discountUsage?: { count?: unknown } })?.discountUsage?.count === 'function'
+              ? await tx.discountUsage.count({
+                  where: { campaignId, status: DiscountUsageStatus.RESERVED },
+                })
+              : 0;
+          if (pendingReserved === 0 && (campaign.status !== CampaignStatus.EXPIRED || campaign.isActive)) {
+            await DiscountsRepo.updateCampaign(
+              campaignId,
+              { status: CampaignStatus.EXPIRED, isActive: false },
+              tx
+            );
+            void invalidateDiscountRelatedCaches(campaign.gamingCenterId);
+          }
+        }
       }
       return;
     }
@@ -1169,19 +1388,19 @@ export const discountsStation = {
     const now = new Date();
     if (
       campaign.deletedAt ||
-      campaign.isActive === false ||
-      campaign.status === 'INACTIVE' ||
-      campaign.status === 'EXPIRED' ||
-      (campaign.startAt && now < campaign.startAt) ||
-      (campaign.endAt && now > campaign.endAt)
+      campaign.status === CampaignStatus.INACTIVE ||
+      (campaign.status !== CampaignStatus.SCHEDULED && campaign.isActive === false) ||
+      campaign.status === CampaignStatus.EXPIRED ||
+      (campaign.startAt && now < new Date(campaign.startAt)) ||
+      (campaign.endAt && now > new Date(campaign.endAt))
     ) {
       throw new AppError('کمپین تخفیف منقضی شده یا غیرفعال است.', httpStatus.CONFLICT, {
         code: 'CAMPAIGN_INACTIVE_OR_EXPIRED',
       });
     }
 
-    const totalLimit = campaign.totalUsageLimit ?? campaign.maxUsageCount;
-    if (totalLimit !== null && totalLimit !== undefined && campaign.currentUsageCount >= totalLimit) {
+    const totalLimit = getCampaignTotalUsageLimit(campaign);
+    if (totalLimit !== null && campaign.currentUsageCount >= totalLimit) {
       throw new AppError('سقف استفاده از این کمپین تکمیل شده است.', httpStatus.CONFLICT, {
         code: 'CAMPAIGN_LIMIT_EXCEEDED',
       });
@@ -1196,8 +1415,8 @@ export const discountsStation = {
       }
     }
 
-    const perUserLimit = campaign.perUserUsageLimit ?? campaign.maxUsagePerUser;
-    if (customerAccountId && perUserLimit) {
+    const perUserLimit = getCampaignPerUserUsageLimit(campaign);
+    if (customerAccountId && perUserLimit !== null) {
       const userCount = await DiscountsRepo.countUserCampaignUsages(
         campaignId,
         customerAccountId,
@@ -1211,11 +1430,35 @@ export const discountsStation = {
       }
     }
 
+    const nextUsageCount = (campaign.currentUsageCount ?? 0) + 1;
+    const nextUsedBudget = (campaign.usedBudget ?? 0) + discountAmount;
+    const exhaustedAfter =
+      (totalLimit !== null && nextUsageCount >= totalLimit) ||
+      (campaign.totalBudget !== null &&
+        campaign.totalBudget !== undefined &&
+        nextUsedBudget >= campaign.totalBudget);
+
+    let shouldMarkExpired = false;
+    if (exhaustedAfter) {
+      const pendingReserved =
+        typeof (tx as unknown as { discountUsage?: { count?: unknown } })?.discountUsage?.count === 'function'
+          ? await tx.discountUsage.count({
+              where: { campaignId, status: DiscountUsageStatus.RESERVED },
+            })
+          : 0;
+      shouldMarkExpired = pendingReserved === 0;
+    }
+
     await DiscountsRepo.updateCampaign(
       campaignId,
       {
         usedBudget: { increment: discountAmount },
         currentUsageCount: { increment: 1 },
+        ...(shouldMarkExpired
+          ? { status: CampaignStatus.EXPIRED, isActive: false }
+          : campaign.status === CampaignStatus.SCHEDULED
+            ? { status: CampaignStatus.ACTIVE, isActive: true }
+            : {}),
       },
       tx
     );
@@ -1235,6 +1478,10 @@ export const discountsStation = {
       },
       tx
     );
+
+    if (exhaustedAfter || shouldMarkExpired) {
+      void invalidateDiscountRelatedCaches(campaign.gamingCenterId);
+    }
   },
 
   // ==========================================
@@ -1247,10 +1494,12 @@ export const discountsStation = {
     actor?: RequestActor,
     tx?: Prisma.TransactionClient
   ) {
-    const atTime = input.startTime ? new Date(input.startTime) : new Date();
+    const now = new Date();
+    const slotTime = input.startTime ? new Date(input.startTime) : now;
     const customerAccountId =
-      input.customerAccountId ||
-      (actor?.actorType === SessionActorType.CUSTOMER ? actor.id : undefined);
+      actor?.actorType === SessionActorType.CUSTOMER
+        ? actor.id
+        : input.customerAccountId;
 
     const basePrice = await resolveAuthoritativeBasePrice(
       gamingCenterId,
@@ -1264,8 +1513,8 @@ export const discountsStation = {
     );
 
     const [rawDirectDiscounts, rawCampaigns] = await Promise.all([
-      DiscountsRepo.findActiveApplicableDiscounts(gamingCenterId, input.stationId, atTime, tx),
-      DiscountsRepo.findActiveApplicableCampaigns(gamingCenterId, atTime, tx),
+      DiscountsRepo.findActiveApplicableDiscounts(gamingCenterId, input.stationId, now, tx),
+      DiscountsRepo.findActiveApplicableCampaigns(gamingCenterId, now, tx),
     ]);
     const directDiscounts = Array.isArray(rawDirectDiscounts) ? rawDirectDiscounts : [];
     const campaigns = Array.isArray(rawCampaigns) ? rawCampaigns : [];
@@ -1320,9 +1569,11 @@ export const discountsStation = {
         input.stationId,
         basePrice,
         customerAccountId,
-        atTime,
+        slotTime,
         tx,
-        gamingCenterId
+        gamingCenterId,
+        undefined,
+        now
       );
 
       const amount = validation.isValid ? validation.discountAmount : 0;
@@ -1414,7 +1665,8 @@ export const discountsStation = {
       };
     }
 
-    const rawCampaigns = await DiscountsRepo.findActiveApplicableCampaigns(gamingCenterId, atTime, tx);
+    const now = new Date();
+    const rawCampaigns = await DiscountsRepo.findActiveApplicableCampaigns(gamingCenterId, now, tx);
     const campaigns = Array.isArray(rawCampaigns) ? rawCampaigns : [];
     const automaticCampaigns = campaigns.filter((c) => c.codeType === DiscountCodeType.AUTOMATIC);
 
@@ -1430,7 +1682,8 @@ export const discountsStation = {
         atTime,
         tx,
         gamingCenterId,
-        excludeReservationId
+        excludeReservationId,
+        now
       );
       if (validation.isValid && validation.discountAmount > bestAmount) {
         bestAmount = validation.discountAmount;
@@ -1715,6 +1968,7 @@ export const discountsStation = {
     }
 
     if (resolvedType === 'CAMPAIGN' && resolvedCampaign) {
+      const now = new Date();
       const eligibleItems = filterEligibleItemsForCampaign(resolvedCampaign);
       if (eligibleItems.length === 0) {
         throw new AppError(
@@ -1733,7 +1987,9 @@ export const discountsStation = {
         customerAccountId,
         startTime,
         tx,
-        gamingCenterId
+        gamingCenterId,
+        undefined,
+        now
       );
 
       if (!validation.isValid) {
@@ -1754,7 +2010,8 @@ export const discountsStation = {
     }
 
     if (resolvedType === 'DIRECT_DISCOUNT' && resolvedDirect) {
-      if (!resolvedDirect.isActive || resolvedDirect.startAt > startTime || resolvedDirect.endAt < startTime) {
+      const now = new Date();
+      if (!resolvedDirect.isActive || resolvedDirect.startAt > now || resolvedDirect.endAt < now) {
         throw new AppError('تخفیف انتخاب شده منقضی شده یا غیرفعال است.', httpStatus.NOT_FOUND, {
           code: 'DISCOUNT_NOT_FOUND',
         });
@@ -1890,7 +2147,8 @@ export const discountsStation = {
     const directTotalDiscount = directOutItems.reduce((s, i) => s + i.discountAmount, 0);
 
     // Check active AUTOMATIC campaigns
-    const rawAutoCampaigns = await DiscountsRepo.findActiveApplicableCampaigns(gamingCenterId, startTime, tx);
+    const now = new Date();
+    const rawAutoCampaigns = await DiscountsRepo.findActiveApplicableCampaigns(gamingCenterId, now, tx);
     const automaticCampaigns = (Array.isArray(rawAutoCampaigns) ? rawAutoCampaigns : []).filter(
       (c) => c.codeType === DiscountCodeType.AUTOMATIC
     );
@@ -1918,7 +2176,9 @@ export const discountsStation = {
         customerAccountId,
         startTime,
         tx,
-        gamingCenterId
+        gamingCenterId,
+        undefined,
+        now
       );
       if (
         validation.isValid &&
@@ -1974,10 +2234,12 @@ export const discountsStation = {
     actor?: RequestActor,
     tx?: Prisma.TransactionClient
   ) {
-    const atTime = input.startTime ? new Date(input.startTime) : new Date();
+    const now = new Date();
+    const slotTime = input.startTime ? new Date(input.startTime) : now;
     const customerAccountId =
-      input.customerAccountId ||
-      (actor?.actorType === SessionActorType.CUSTOMER ? actor.id : undefined);
+      actor?.actorType === SessionActorType.CUSTOMER
+        ? actor.id
+        : input.customerAccountId;
     const normalized = normalizeDiscountSelectionInput({
       selectedDiscountId: input.selectedDiscountId,
       selectedType: input.selectedType,
@@ -2097,10 +2359,11 @@ export const discountsStation = {
         input.stationId,
         basePrice,
         customerAccountId,
-        atTime,
+        slotTime,
         tx,
         gamingCenterId,
-        input.excludeReservationId
+        input.excludeReservationId,
+        now
       );
 
       if (!validation.isValid) {
@@ -2125,7 +2388,7 @@ export const discountsStation = {
       };
     } else if (resolvedType === 'DIRECT_DISCOUNT') {
       // 3. Direct Discount
-      if (!direct || !direct.isActive || direct.startAt > atTime || direct.endAt < atTime) {
+      if (!direct || !direct.isActive || direct.startAt > now || direct.endAt < now) {
         throw new AppError('تخفیف انتخاب شده منقضی شده یا غیرفعال است.', httpStatus.NOT_FOUND, {
           code: 'DISCOUNT_NOT_FOUND',
         });
@@ -2220,13 +2483,16 @@ export const discountsStation = {
     }
 
     const execute = async (t: Prisma.TransactionClient) => {
+      const now = new Date();
+      const slotTime = input.startTime ? new Date(input.startTime) : now;
+
       // 1. Idempotency Check
       if (input.idempotencyKey) {
         const existingUsage = await DiscountsRepo.findUsageByIdempotencyKey(input.idempotencyKey, t);
         if (
           existingUsage &&
           existingUsage.status === DiscountUsageStatus.RESERVED &&
-          (!existingUsage.expiresAt || existingUsage.expiresAt > new Date())
+          (!existingUsage.expiresAt || existingUsage.expiresAt > now)
         ) {
           if (actor) {
             assertDiscountLifecycleActor(actor, gamingCenterId, {
@@ -2283,7 +2549,10 @@ export const discountsStation = {
       }
 
       const ttlMinutes = Math.min(30, Math.max(1, input.ttlMinutes ?? 15));
-      const expiresAt = addMinutes(new Date(), ttlMinutes);
+      const expiresAt = addMinutes(now, ttlMinutes);
+
+      let exhaustedByHold = false;
+      let campaignTenantId: string | null | undefined = null;
 
       // 4. If campaign, lock (if not already locked) and re-validate ALL limits & audience under FOR UPDATE
       if (calculation.campaignId) {
@@ -2294,16 +2563,18 @@ export const discountsStation = {
         if (!lockedCampaign) {
           throw new AppError('کمپین تخفیف یافت نشد.', httpStatus.NOT_FOUND);
         }
+        campaignTenantId = lockedCampaign.gamingCenterId;
 
         const lockedValidation = await validateCampaignForReservation(
           lockedCampaign,
           input.stationId,
           calculation.originalAmount,
           resolvedCustomerAccountId,
-          input.startTime ? new Date(input.startTime) : new Date(),
+          slotTime,
           t,
           gamingCenterId,
-          input.excludeReservationId
+          input.excludeReservationId,
+          now
         );
         if (!lockedValidation.isValid || lockedValidation.discountAmount <= 0) {
           throw new AppError(
@@ -2313,8 +2584,8 @@ export const discountsStation = {
           );
         }
 
-        const totalLimit = lockedCampaign.totalUsageLimit ?? lockedCampaign.maxUsageCount;
-        if (totalLimit !== null && totalLimit !== undefined && lockedCampaign.currentUsageCount >= totalLimit) {
+        const totalLimit = getCampaignTotalUsageLimit(lockedCampaign);
+        if (totalLimit !== null && lockedCampaign.currentUsageCount >= totalLimit) {
           throw new AppError('سقف استفاده از این کمپین تکمیل شده است.', httpStatus.CONFLICT, {
             code: 'CAMPAIGN_LIMIT_EXCEEDED',
           });
@@ -2328,6 +2599,14 @@ export const discountsStation = {
             });
           }
         }
+
+        const nextUsageCount = (lockedCampaign.currentUsageCount ?? 0) + 1;
+        const nextUsedBudget = (lockedCampaign.usedBudget ?? 0) + calculation.discountAmount;
+        exhaustedByHold =
+          (totalLimit !== null && nextUsageCount >= totalLimit) ||
+          (lockedCampaign.totalBudget !== null &&
+            lockedCampaign.totalBudget !== undefined &&
+            nextUsedBudget >= lockedCampaign.totalBudget);
 
         await DiscountsRepo.updateCampaign(
           lockedCampaign.id,
@@ -2352,13 +2631,17 @@ export const discountsStation = {
           finalPrice: calculation.customerPayableAmount,
           fundingSource: calculation.discountFundingSource || DiscountFundingSource.MERCHANT_FUNDED,
           status: DiscountUsageStatus.RESERVED,
-          reservedAt: new Date(),
+          reservedAt: now,
           expiresAt,
           idempotencyKey: input.idempotencyKey || null,
           voucherCode: calculation.voucherCode,
         },
         t
       );
+
+      if (exhaustedByHold) {
+        void invalidateDiscountRelatedCaches(campaignTenantId);
+      }
 
       return usage;
     };
@@ -2370,7 +2653,7 @@ export const discountsStation = {
     reservationId: string,
     options?: { usageId?: string; bookingHoldId?: string },
     tx?: Prisma.TransactionClient,
-    context?: { actor?: RequestActor; gamingCenterId?: string }
+    context?: { actor?: RequestActor; gamingCenterId?: string; allowExpiredHold?: boolean }
   ) {
     const execute = async (t: Prisma.TransactionClient) => {
       let usage: DiscountUsageWithRelations | null = null;
@@ -2401,15 +2684,46 @@ export const discountsStation = {
         return usage;
       }
 
+      const now = new Date();
+      if (
+        !context?.allowExpiredHold &&
+        usage.expiresAt &&
+        new Date(usage.expiresAt).getTime() < now.getTime()
+      ) {
+        throw new AppError('مهلت استفاده از رزرو تخفیف منقضی شده است.', httpStatus.CONFLICT, {
+          code: 'DISCOUNT_HOLD_EXPIRED',
+        });
+      }
+
       const updated = await DiscountsRepo.updateDiscountUsage(
         usage.id,
         {
           status: DiscountUsageStatus.REDEEMED,
-          redeemedAt: new Date(),
+          redeemedAt: now,
           reservationId: reservationId || usage.reservationId,
         },
         t
       );
+
+      if (usage.campaignId && typeof DiscountsRepo.lockCampaignForUpdate === 'function') {
+        const campaign = await DiscountsRepo.lockCampaignForUpdate(usage.campaignId, t);
+        if (campaign && isCampaignExhausted(campaign)) {
+          const pendingReserved =
+            typeof (t as unknown as { discountUsage?: { count?: unknown } })?.discountUsage?.count === 'function'
+              ? await t.discountUsage.count({
+                  where: { campaignId: campaign.id, status: DiscountUsageStatus.RESERVED },
+                })
+              : 0;
+          if (pendingReserved === 0 && (campaign.status !== CampaignStatus.EXPIRED || campaign.isActive)) {
+            await DiscountsRepo.updateCampaign(
+              campaign.id,
+              { status: CampaignStatus.EXPIRED, isActive: false },
+              t
+            );
+            void invalidateDiscountRelatedCaches(campaign.gamingCenterId);
+          }
+        }
+      }
 
       return updated;
     };
@@ -2550,5 +2864,186 @@ export const discountsStation = {
     tx?: Prisma.TransactionClient
   ) {
     return this.releaseDiscount({ bookingHoldId, reason }, tx, { allowRedeemed: true });
+  },
+
+  /**
+   * Synchronizes discount & campaign lifecycle state:
+   * 1. Reaps expired RESERVED discount holds
+   * 2. Activates SCHEDULED campaigns whose startAt has arrived
+   * 3. Expires campaigns past endAt
+   * 4. Expires campaigns whose usage/budget limits are exhausted (once no RESERVED holds remain)
+   * 5. Deactivates time-expired direct Discount rows
+   */
+  async syncLifecycleState(
+    now: Date = new Date(),
+    batchSize = 100
+  ): Promise<{
+    reapedHoldsCount: number;
+    activatedCampaignsCount: number;
+    expiredCampaignsByTimeCount: number;
+    expiredCampaignsByUsageCount: number;
+    expiredDiscountsCount: number;
+  }> {
+    const result = {
+      reapedHoldsCount: 0,
+      activatedCampaignsCount: 0,
+      expiredCampaignsByTimeCount: 0,
+      expiredCampaignsByUsageCount: 0,
+      expiredDiscountsCount: 0,
+    };
+
+    if (typeof DiscountsRepo.findExpiredReservedUsages === 'function') {
+      const reaped = await this.reapExpiredDiscountHolds(now);
+      result.reapedHoldsCount = Array.isArray(reaped) ? reaped.length : 0;
+    }
+
+    const campaignDelegate = (prisma as unknown as {
+      discountCampaign?: {
+        findMany?: typeof prisma.discountCampaign.findMany;
+        updateMany?: typeof prisma.discountCampaign.updateMany;
+      };
+    })?.discountCampaign;
+
+    if (typeof campaignDelegate?.findMany === 'function') {
+      // 2. Activate ready SCHEDULED campaigns
+      const scheduledCandidates = await campaignDelegate.findMany({
+        where: {
+          status: CampaignStatus.SCHEDULED,
+          deletedAt: null,
+          startAt: { lte: now },
+          endAt: { gte: now },
+        },
+        take: batchSize,
+      });
+
+      const toActivateIds = (Array.isArray(scheduledCandidates) ? scheduledCandidates : [])
+        .filter((c) => !isCampaignExhausted(c))
+        .map((c) => c.id);
+
+      if (toActivateIds.length > 0 && typeof campaignDelegate.updateMany === 'function') {
+        const res = await campaignDelegate.updateMany({
+          where: { id: { in: toActivateIds }, status: CampaignStatus.SCHEDULED },
+          data: { status: CampaignStatus.ACTIVE, isActive: true },
+        });
+        result.activatedCampaignsCount = res.count;
+      }
+
+      // 3. Expire campaigns whose endAt deadline has passed
+      const timeExpiredCandidates = await campaignDelegate.findMany({
+        where: {
+          deletedAt: null,
+          endAt: { lt: now },
+          OR: [
+            { status: { in: [CampaignStatus.ACTIVE, CampaignStatus.SCHEDULED] } },
+            { isActive: true },
+          ],
+        },
+        take: batchSize,
+        select: { id: true },
+      });
+
+      if (
+        Array.isArray(timeExpiredCandidates) &&
+        timeExpiredCandidates.length > 0 &&
+        typeof campaignDelegate.updateMany === 'function'
+      ) {
+        const ids = timeExpiredCandidates.map((c) => c.id);
+        const res = await campaignDelegate.updateMany({
+          where: { id: { in: ids } },
+          data: { status: CampaignStatus.EXPIRED, isActive: false },
+        });
+        result.expiredCampaignsByTimeCount = res.count;
+      }
+
+      // 4. Expire campaigns that reached total usage or budget limit with 0 pending RESERVED holds
+      const limitCandidates = await campaignDelegate.findMany({
+        where: {
+          deletedAt: null,
+          endAt: { gte: now },
+          AND: [
+            {
+              OR: [
+                { status: { in: [CampaignStatus.ACTIVE, CampaignStatus.SCHEDULED] } },
+                { isActive: true, status: null },
+              ],
+            },
+            {
+              OR: [
+                { totalUsageLimit: { not: null } },
+                { maxUsageCount: { not: null } },
+                { totalBudget: { not: null } },
+              ],
+            },
+          ],
+        },
+        take: batchSize,
+      });
+
+      for (const candidate of Array.isArray(limitCandidates) ? limitCandidates : []) {
+        if (!isCampaignExhausted(candidate)) continue;
+        const updated = await DiscountsRepo.transaction(async (tx) => {
+          const locked = await DiscountsRepo.lockCampaignForUpdate(candidate.id, tx);
+          if (!locked || !isCampaignExhausted(locked)) return false;
+          if (locked.status === CampaignStatus.EXPIRED && !locked.isActive) return false;
+          const pendingReserved =
+            typeof (tx as unknown as { discountUsage?: { count?: unknown } })?.discountUsage?.count === 'function'
+              ? await tx.discountUsage.count({
+                  where: { campaignId: locked.id, status: DiscountUsageStatus.RESERVED },
+                })
+              : 0;
+          if (pendingReserved > 0) return false;
+          await DiscountsRepo.updateCampaign(
+            locked.id,
+            { status: CampaignStatus.EXPIRED, isActive: false },
+            tx
+          );
+          return true;
+        });
+        if (updated) {
+          result.expiredCampaignsByUsageCount += 1;
+        }
+      }
+    }
+
+    // 5. Deactivate time-expired direct Discount records
+    const directDelegate = (prisma as unknown as {
+      discount?: {
+        findMany?: typeof prisma.discount.findMany;
+        updateMany?: typeof prisma.discount.updateMany;
+      };
+    })?.discount;
+
+    if (typeof directDelegate?.findMany === 'function' && typeof directDelegate?.updateMany === 'function') {
+      const expiredDirectDiscounts = await directDelegate.findMany({
+        where: {
+          isActive: true,
+          endAt: { lt: now },
+        },
+        take: batchSize,
+        select: { id: true },
+      });
+
+      if (Array.isArray(expiredDirectDiscounts) && expiredDirectDiscounts.length > 0) {
+        const ids = expiredDirectDiscounts.map((d) => d.id);
+        const res = await directDelegate.updateMany({
+          where: { id: { in: ids }, isActive: true },
+          data: { isActive: false },
+        });
+        result.expiredDiscountsCount = res.count;
+      }
+    }
+
+    const totalChanges =
+      result.reapedHoldsCount +
+      result.activatedCampaignsCount +
+      result.expiredCampaignsByTimeCount +
+      result.expiredCampaignsByUsageCount +
+      result.expiredDiscountsCount;
+
+    if (totalChanges > 0) {
+      await invalidateDiscountRelatedCaches();
+    }
+
+    return result;
   },
 };

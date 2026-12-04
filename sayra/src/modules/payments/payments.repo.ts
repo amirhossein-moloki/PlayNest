@@ -34,7 +34,9 @@ const redeemDiscountsForPaidTarget = async (
 
   if (target.reservationId) {
     const redeemed = await Promise.resolve(
-      discountsStation.redeemDiscount(target.reservationId, undefined, tx)
+      discountsStation.redeemDiscount(target.reservationId, undefined, tx, {
+        allowExpiredHold: true,
+      })
     ).catch((err) => {
       logger.warn({ err, reservationId: target.reservationId }, 'Failed to redeem reserved discount on payment success');
       return null;
@@ -106,7 +108,9 @@ const redeemDiscountsForPaidTarget = async (
     let redeemedAny = false;
     for (const child of children) {
       const res = await Promise.resolve(
-        discountsStation.redeemDiscount(child.id, undefined, tx)
+        discountsStation.redeemDiscount(child.id, undefined, tx, {
+          allowExpiredHold: true,
+        })
       ).catch((err) => {
         logger.warn({ err, reservationId: child.id }, 'Failed to redeem group child discount on payment success');
         return null;

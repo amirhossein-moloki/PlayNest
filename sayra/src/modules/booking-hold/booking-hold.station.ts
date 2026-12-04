@@ -607,7 +607,8 @@ export const BookingHoldStation = {
           discountsStation.redeemDiscount(
             groupBooking.reservations[0].id,
             { bookingHoldId: hold.id },
-            t
+            t,
+            { allowExpiredHold: true }
           )
         ).catch((err) => {
           logger.warn({ err, holdId: hold.id }, 'Failed to redeem discount on hold conversion');
@@ -803,7 +804,8 @@ export const BookingHoldStation = {
               discountsStation.redeemDiscount(
                 convertedGroup.reservations[0].id,
                 { bookingHoldId: hold.id },
-                tx
+                tx,
+                { allowExpiredHold: true }
               )
             ).catch(() => {});
           }
@@ -929,7 +931,8 @@ export const BookingHoldStation = {
               discountsStation.redeemDiscount(
                 convertedGroup.reservations[0].id,
                 { bookingHoldId: hold.id },
-                tx
+                tx,
+                { allowExpiredHold: true }
               )
             ).catch(() => {});
           }

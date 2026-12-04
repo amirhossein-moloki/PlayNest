@@ -208,11 +208,23 @@ export function isCampaignEligibleForCenterDisplay(
 ): boolean {
   const now = ctx.now ?? new Date();
 
-  if (campaign.isActive === false || campaign.deletedAt) {
+  if (campaign.deletedAt) {
     return false;
   }
 
-  if (campaign.status && campaign.status !== CampaignStatus.ACTIVE) {
+  if (
+    campaign.status === CampaignStatus.INACTIVE ||
+    campaign.status === CampaignStatus.EXPIRED ||
+    (campaign.status !== CampaignStatus.SCHEDULED && campaign.isActive === false)
+  ) {
+    return false;
+  }
+
+  if (
+    campaign.status &&
+    campaign.status !== CampaignStatus.ACTIVE &&
+    campaign.status !== CampaignStatus.SCHEDULED
+  ) {
     return false;
   }
 
@@ -398,14 +410,16 @@ export async function fetchActivePublicAutomaticCampaigns(
   try {
     const rows = await prisma.discountCampaign.findMany({
       where: {
-        isActive: true,
         deletedAt: null,
         codeType: DiscountCodeType.AUTOMATIC,
         startAt: { lte: now },
         endAt: { gte: now },
         AND: [
           {
-            OR: [{ status: CampaignStatus.ACTIVE }, { status: null }],
+            OR: [
+              { isActive: true, OR: [{ status: CampaignStatus.ACTIVE }, { status: null }] },
+              { status: CampaignStatus.SCHEDULED },
+            ],
           },
           {
             OR: [{ targetAudience: CampaignTargetAudience.ALL_USERS }, { targetAudience: null }],

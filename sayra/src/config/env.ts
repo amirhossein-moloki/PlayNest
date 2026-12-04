@@ -87,6 +87,11 @@ const EnvSchema = z.object({
   RESERVATION_EXPIRY_BATCH_SIZE: z.coerce.number().int().positive().default(50),
   RESERVATION_EXPIRY_ENABLED: z.preprocess(toBool, z.boolean()).default(true),
 
+  // Discount & Campaign Expiry Background Worker
+  DISCOUNT_EXPIRY_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(30000),
+  DISCOUNT_EXPIRY_BATCH_SIZE: z.coerce.number().int().positive().default(100),
+  DISCOUNT_EXPIRY_ENABLED: z.preprocess(toBool, z.boolean()).default(true),
+
   // Reservation Reminders Background Worker
   RESERVATION_REMINDER_LEAD_TIME_MINUTES: z.coerce.number().int().positive().default(60),
   RESERVATION_REMINDER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(10000),
