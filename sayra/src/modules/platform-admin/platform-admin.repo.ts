@@ -2,6 +2,7 @@
 import { GamingCenterVerificationStatus, Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { buildPersianArabicSearchVariants } from '../../common/utils/searchText';
+import { getPhoneSearchVariants } from '../../common/utils/phone';
 import { invalidateActorCache, markSessionsRevokedInCache } from '../../common/middleware/auth';
 
 export const PlatformAdminRepo = {
@@ -546,13 +547,17 @@ export const PlatformAdminRepo = {
     search?: string;
   }) {
     const searchVariants = params.search ? buildPersianArabicSearchVariants(params.search) : [];
+    const phoneSearchVariants = params.search ? getPhoneSearchVariants(params.search) : [];
     const where: any = searchVariants.length > 0
       ? {
-        OR: searchVariants.flatMap((v) => [
-          { phone: { contains: v } },
-          { fullName: { contains: v, mode: 'insensitive' } },
-          { profiles: { some: { displayName: { contains: v, mode: 'insensitive' } } } },
-        ]),
+        OR: [
+          ...searchVariants.flatMap((v) => [
+            { phone: { contains: v } },
+            { fullName: { contains: v, mode: 'insensitive' } },
+            { profiles: { some: { displayName: { contains: v, mode: 'insensitive' } } } },
+          ]),
+          ...phoneSearchVariants.map((v) => ({ phone: { contains: v } })),
+        ],
       }
       : {};
 

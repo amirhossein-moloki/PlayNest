@@ -2,7 +2,7 @@ import { prisma } from '../../config/prisma';
 import { CreateUserInput, UpdateUserInput, ListUsersQuery } from './users.validators';
 import { Prisma } from '@prisma/client';
 import { getPaginationParams, formatPaginatedResult } from '../../common/utils/pagination';
-import { getPhoneVariants } from '../../common/utils/phone';
+import { getPhoneSearchVariants, getPhoneVariants } from '../../common/utils/phone';
 import { buildPersianArabicSearchVariants } from '../../common/utils/searchText';
 
 export const omitPasswordHash = <T>(record: T): T => {
@@ -51,10 +51,14 @@ export const listUsersByGamingCenter = async (gamingCenterId: string, query: Lis
 
   if (search) {
     const variants = buildPersianArabicSearchVariants(search);
+    const phoneVariants = getPhoneSearchVariants(search);
     where.OR = variants.flatMap((v) => [
       { fullName: { contains: v, mode: 'insensitive' as const } },
       { phone: { contains: v, mode: 'insensitive' as const } },
     ]);
+    for (const v of phoneVariants) {
+      where.OR.push({ phone: { contains: v } });
+    }
   }
 
   if (role) {
@@ -124,6 +128,15 @@ export const findActiveManagerInCenter = async (gamingCenterId: string, excludeU
       role: 'MANAGER',
       isActive: true,
       ...(excludeUserId ? { id: { not: excludeUserId } } : {}),
+    },
+  });
+};
+
+export const findUserByPhoneInCenter = async (gamingCenterId: string, phone: string) => {
+  return prisma.user.findFirst({
+    where: {
+      gamingCenterId,
+      phone: { in: getPhoneVariants(phone) },
     },
   });
 };

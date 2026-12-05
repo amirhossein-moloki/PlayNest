@@ -1,6 +1,7 @@
 import { Prisma, SessionActorType } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { env } from '../../config/env';
+import { getPhoneVariants } from '../../common/utils/phone';
 
 export const AuthRepository = {
   async findUserById(id: string) {
@@ -34,7 +35,9 @@ export const AuthRepository = {
   },
 
   async findUserByPhone(phone: string, gamingCenterId: string) {
-    return prisma.user.findFirst({ where: { phone, gamingCenterId } });
+    return prisma.user.findFirst({
+      where: { phone: { in: getPhoneVariants(phone) }, gamingCenterId },
+    });
   },
 
   async findPlatformAdminByPhone(phone: string) {
@@ -53,7 +56,7 @@ export const AuthRepository = {
   },
 
   async findCustomerByPhone(phone: string) {
-    return prisma.customerAccount.findFirst({ where: { phone } });
+    return prisma.customerAccount.findFirst({ where: { phone: { in: getPhoneVariants(phone) } } });
   },
 
   async findCustomerById(id: string) {
@@ -81,7 +84,7 @@ export const AuthRepository = {
 
   async markUserPhoneVerified(phone: string) {
     return prisma.user.updateMany({
-      where: { phone },
+      where: { phone: { in: getPhoneVariants(phone) } },
       data: { phoneVerifiedAt: new Date() },
     });
   },
@@ -135,7 +138,7 @@ export const AuthRepository = {
 
   async findUsersWithGamingCenters(phone: string) {
     return prisma.user.findMany({
-      where: { phone },
+      where: { phone: { in: getPhoneVariants(phone) } },
       include: { gamingCenter: true },
     });
   },

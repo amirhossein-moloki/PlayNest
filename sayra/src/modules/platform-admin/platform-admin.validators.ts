@@ -1,5 +1,13 @@
 import { z } from 'zod';
 import { gamingCenterSlugSchema } from '../../common/utils/gamingCenterSlug';
+import { normalizePhone } from '../../common/utils/phone';
+
+// Accepts domestic/international Iranian formats (0912..., +989..., 989..., 00989...)
+// and stores the canonical E.164-like form (+98...) so identity lookups always match.
+const canonicalPhoneSchema = z
+  .string()
+  .transform((value) => normalizePhone(value))
+  .refine((value) => /^\+\d{10,15}$/.test(value), 'Invalid phone number');
 
 export const listPlatformUsersQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional().default(1),
@@ -30,7 +38,7 @@ export const createPlatformUserSchema = z.object({
     gamingCenterId: z.string().min(1, 'gamingCenterId is required'),
     firstName: z.string().min(1, 'firstName is required'),
     lastName: z.string().min(1, 'lastName is required'),
-    phone: z.string().min(10, 'Valid phone number is required'),
+    phone: canonicalPhoneSchema,
     email: z.string().email('Invalid email address').optional().nullable(),
     password: z.string().min(6, 'Password must be at least 6 characters long').optional(),
     role: z.enum(['MANAGER', 'ADMIN']).optional().default('MANAGER'),
@@ -47,7 +55,7 @@ export const updatePlatformUserSchema = z.object({
   body: z.object({
     firstName: z.string().min(1).optional(),
     lastName: z.string().min(1).optional(),
-    phone: z.string().min(10).optional(),
+    phone: canonicalPhoneSchema.optional(),
     email: z.string().email('Invalid email address').optional().nullable(),
     isActive: z.boolean().optional(),
     bio: z.string().optional().nullable(),

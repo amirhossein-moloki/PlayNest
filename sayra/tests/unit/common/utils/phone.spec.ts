@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
-import { normalizePhone, getPhoneVariants } from '../../../../src/common/utils/phone';
+import { normalizePhone, getPhoneVariants, getPhoneSearchVariants } from '../../../../src/common/utils/phone';
 
 describe('phone utility', () => {
   describe('normalizePhone', () => {
@@ -28,6 +28,11 @@ describe('phone utility', () => {
     it('should normalize 10-digit Iranian phone number starting with 9', () => {
       expect(normalizePhone('9123456789')).toBe('+989123456789');
     });
+
+    it('should convert Persian and Arabic-Indic digits', () => {
+      expect(normalizePhone('۰۹۱۲۳۴۵۶۷۸۹')).toBe('+989123456789');
+      expect(normalizePhone('٠٩١٢٣٤٥٦٧٨٩')).toBe('+989123456789');
+    });
   });
 
   describe('getPhoneVariants', () => {
@@ -45,6 +50,24 @@ describe('phone utility', () => {
       expect(variants).toContain('+989123456789');
       expect(variants).toContain('09123456789');
       expect(variants).toContain('989123456789');
+    });
+  });
+
+  describe('getPhoneSearchVariants', () => {
+    it('should return contains-friendly variants for a domestic number', () => {
+      expect(getPhoneSearchVariants('09123456789')).toEqual(
+        expect.arrayContaining(['09123456789', '989123456789'])
+      );
+    });
+
+    it('should handle Persian digits and separators', () => {
+      expect(getPhoneSearchVariants('۰۹۱۲-۳۴۵-۶۷۸۹')).toEqual(
+        expect.arrayContaining(['09123456789', '989123456789'])
+      );
+    });
+
+    it('should return empty array for non-numeric input', () => {
+      expect(getPhoneSearchVariants('abc')).toEqual([]);
     });
   });
 });

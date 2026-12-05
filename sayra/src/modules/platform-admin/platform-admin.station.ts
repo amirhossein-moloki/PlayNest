@@ -11,6 +11,7 @@ import { invalidateTenantCache } from '../../common/utils/tenantCache';
 import { invalidateAllPublicDiscoveryCaches } from '../../common/utils/publicCache';
 import { recordGamingCenterChangeEvent } from '../integrations/outbox.service';
 import { buildPersianArabicSearchVariants } from '../../common/utils/searchText';
+import { getPhoneSearchVariants, getPhoneVariants, normalizePhone } from '../../common/utils/phone';
 import { recordGamingCenterSlugChange } from '../../common/utils/gamingCenterSlug';
 
 export const PlatformAdminStation = {
@@ -290,7 +291,7 @@ export const PlatformAdminStation = {
     const existingPhone = await (prisma as any).user.findFirst({
       where: {
         gamingCenterId: data.gamingCenterId,
-        phone: data.phone,
+        phone: { in: getPhoneVariants(data.phone) },
       },
     });
     if (existingPhone) {
@@ -330,7 +331,7 @@ export const PlatformAdminStation = {
 
       const existingManagerWithPhone = await (prisma as any).user.findFirst({
         where: {
-          phone: data.phone,
+          phone: { in: getPhoneVariants(data.phone) },
           role: 'MANAGER',
           isActive: true,
         },
@@ -395,12 +396,15 @@ export const PlatformAdminStation = {
       throw new AppError('User not found', httpStatus.NOT_FOUND);
     }
 
-    // Check phone uniqueness if phone is updated
-    if (data.phone && data.phone !== user.phone) {
+    const normalizedPhone = data.phone !== undefined ? normalizePhone(data.phone) : undefined;
+    const phoneChanged = normalizedPhone !== undefined && normalizedPhone !== normalizePhone(user.phone);
+
+    // Check phone uniqueness if phone is updated (variant-aware to catch legacy formats)
+    if (phoneChanged) {
       const existingPhone = await (prisma as any).user.findFirst({
         where: {
           gamingCenterId: user.gamingCenterId,
-          phone: data.phone,
+          phone: { in: getPhoneVariants(normalizedPhone as string) },
           id: { not: userId },
         },
       });
@@ -430,7 +434,11 @@ export const PlatformAdminStation = {
       const newLast = data.lastName !== undefined ? data.lastName.trim() : (currentParts.slice(1).join(' ') || '');
       updateData.fullName = `${newFirst} ${newLast}`.trim();
     }
-    if (data.phone !== undefined) updateData.phone = data.phone;
+    if (phoneChanged) {
+      updateData.phone = normalizedPhone;
+      // The new number has not been proven to belong to this user yet.
+      updateData.phoneVerifiedAt = null;
+    }
     if (data.email !== undefined) updateData.email = data.email;
     if (data.isActive !== undefined) updateData.isActive = data.isActive;
     if (data.bio !== undefined) updateData.bio = data.bio;
@@ -551,10 +559,14 @@ export const PlatformAdminStation = {
     }
     if (query.search) {
       const variants = buildPersianArabicSearchVariants(query.search);
+      const phoneVariants = getPhoneSearchVariants(query.search);
       where.OR = variants.flatMap((v) => [
         { fullName: { contains: v, mode: 'insensitive' as const } },
         { phone: { contains: v } },
       ]);
+      for (const v of phoneVariants) {
+        where.OR.push({ phone: { contains: v } });
+      }
     }
 
     const { items, total } = await PlatformAdminRepo.listUsers({

@@ -77,6 +77,12 @@ export const createStaffMember = async (
     }
   }
 
+  // Guard against duplicate numbers stored in different formats (09..., +98..., 989...)
+  const existingStaffWithPhone = await userRepo.findUserByPhoneInCenter(gamingCenterId, data.phone);
+  if (existingStaffWithPhone) {
+    throw new AppError('A staff member with this phone number already exists in this gaming center.', httpStatus.CONFLICT);
+  }
+
   // The database schema has a unique constraint on (gamingCenterId, phone),
   // so Prisma will throw a specific error if a duplicate is found.
   // We can catch this in the controller to return a 409 Conflict error.

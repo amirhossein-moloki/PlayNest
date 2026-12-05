@@ -81,24 +81,28 @@ describe('AuthRepository', () => {
   });
 
   describe('findUserByPhone', () => {
-    it('should find a user by phone and gamingCenterId', async () => {
+    it('should find a user by phone variants and gamingCenterId', async () => {
       const mockUser = { id: 'u-1', phone, gamingCenterId };
       userMock.findFirst.mockResolvedValue(mockUser);
 
       const result = await AuthRepository.findUserByPhone(phone, gamingCenterId);
       expect(result).toEqual(mockUser);
-      expect(userMock.findFirst).toHaveBeenCalledWith({ where: { phone, gamingCenterId } });
+      expect(userMock.findFirst).toHaveBeenCalledWith({
+        where: { phone: { in: expect.arrayContaining([phone]) }, gamingCenterId },
+      });
     });
   });
 
   describe('findCustomerByPhone', () => {
-    it('should find a customer by phone', async () => {
+    it('should find a customer by phone variants', async () => {
       const mockCustomer = { id: 'c-1', phone };
       customerMock.findFirst.mockResolvedValue(mockCustomer);
 
       const result = await AuthRepository.findCustomerByPhone(phone);
       expect(result).toEqual(mockCustomer);
-      expect(customerMock.findFirst).toHaveBeenCalledWith({ where: { phone } });
+      expect(customerMock.findFirst).toHaveBeenCalledWith({
+        where: { phone: { in: expect.arrayContaining([phone]) } },
+      });
     });
   });
 
@@ -127,12 +131,12 @@ describe('AuthRepository', () => {
   });
 
   describe('markUserPhoneVerified', () => {
-    it('should update phoneVerifiedAt for users with given phone', async () => {
+    it('should update phoneVerifiedAt for users with any phone variant', async () => {
       userMock.updateMany.mockResolvedValue({ count: 1 });
 
       await AuthRepository.markUserPhoneVerified(phone);
       expect(userMock.updateMany).toHaveBeenCalledWith({
-        where: { phone },
+        where: { phone: { in: expect.arrayContaining([phone]) } },
         data: { phoneVerifiedAt: expect.any(Date) },
       });
     });
@@ -202,14 +206,14 @@ describe('AuthRepository', () => {
   });
 
   describe('findUsersWithGamingCenters', () => {
-    it('should find users and include their gaming centers', async () => {
+    it('should find users by phone variants and include their gaming centers', async () => {
       const mockUsers = [{ id: 'u-1', gamingCenter: { id: 'gc-1' } }];
       userMock.findMany.mockResolvedValue(mockUsers);
 
       const result = await AuthRepository.findUsersWithGamingCenters(phone);
       expect(result).toEqual(mockUsers);
       expect(userMock.findMany).toHaveBeenCalledWith({
-        where: { phone },
+        where: { phone: { in: expect.arrayContaining([phone]) } },
         include: { gamingCenter: true },
       });
     });
