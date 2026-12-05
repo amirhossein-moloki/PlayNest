@@ -18,6 +18,7 @@ import {
 import httpStatus from 'http-status';
 import AppError from '../../common/errors/AppError';
 import { prisma } from '../../config/prisma';
+import { resolveReservationPayableAmount } from '../payments/payment-calculation';
 import {
   buildMonthlyBuckets,
   DateRangeInput,
@@ -73,6 +74,8 @@ export const financeReportService = {
         hybridPaidTotal: conv(raw.hybridPaidTotal),
         inPersonSalesTotal: conv(raw.inPersonSalesTotal),
         walletChargesTotal: conv(raw.walletChargesTotal),
+        platformCashInflowTotal: conv(raw.platformCashInflowTotal),
+        netCustomerPaidAfterRefundsTotal: conv(raw.netCustomerPaidAfterRefundsTotal),
         grossServiceSales: conv(raw.grossServiceSales),
         netServiceSales: conv(raw.netServiceSales),
         refundSuccessfulTotal: conv(raw.refundSuccessfulTotal),
@@ -180,7 +183,7 @@ export const financeReportService = {
     }
 
     const [
-      completedResGroups,
+      completedResRows,
       allResCounts,
       canceledResCounts,
       noShowResCounts,
@@ -196,10 +199,15 @@ export const financeReportService = {
       discrepancyGroups,
       allGcWalletTxs,
     ] = await Promise.all([
-      prisma.reservation.groupBy({
-        by: ['gamingCenterId'],
-        where: { gamingCenterId: { in: centerIds }, status: ReservationStatus.COMPLETED, completedAt: df },
-        _sum: {
+      prisma.reservation.findMany({
+        where: {
+          gamingCenterId: { in: centerIds },
+          status: ReservationStatus.COMPLETED,
+          paymentState: { not: ReservationPaymentState.REFUNDED },
+          completedAt: df,
+        },
+        select: {
+          gamingCenterId: true,
           originalAmount: true,
           totalPrice: true,
           customerPayableAmount: true,
@@ -316,7 +324,28 @@ export const financeReportService = {
       }),
     ]);
 
-    const resMap = new Map(completedResGroups.map((r) => [r.gamingCenterId, r]));
+    const resMap = new Map<
+      string,
+      {
+        serviceSalesTotal: number;
+        discountAmount: number;
+        platformFundedDiscount: number;
+      }
+    >();
+    for (const r of completedResRows) {
+      const cur = resMap.get(r.gamingCenterId) ?? {
+        serviceSalesTotal: 0,
+        discountAmount: 0,
+        platformFundedDiscount: 0,
+      };
+      const orig = Number(r.originalAmount ?? 0);
+      const disc = Number(r.discountAmount ?? 0);
+      const totalP = Number(r.totalPrice ?? 0);
+      cur.serviceSalesTotal += orig > 0 ? orig : totalP + disc;
+      cur.discountAmount += disc;
+      cur.platformFundedDiscount += Number(r.platformFundedDiscount ?? 0);
+      resMap.set(r.gamingCenterId, cur);
+    }
     const countMap = new Map(allResCounts.map((r) => [r.gamingCenterId, r._count._all]));
     const cancelMap = new Map(canceledResCounts.map((r) => [r.gamingCenterId, r._count._all]));
     const noShowMap = new Map(noShowResCounts.map((r) => [r.gamingCenterId, r._count._all]));
@@ -341,11 +370,9 @@ export const financeReportService = {
 
     const rows = centers.map((gc) => {
       const resAgg = resMap.get(gc.id);
-      const serviceSalesTotal = toSafeMoneyNumber(
-        (resAgg?._sum.originalAmount ?? 0) > 0 ? resAgg?._sum.originalAmount : resAgg?._sum.totalPrice
-      );
-      const totalDisc = toSafeMoneyNumber(resAgg?._sum.discountAmount);
-      const platSub = toSafeMoneyNumber(resAgg?._sum.platformFundedDiscount);
+      const serviceSalesTotal = resAgg?.serviceSalesTotal ?? 0;
+      const totalDisc = resAgg?.discountAmount ?? 0;
+      const platSub = resAgg?.platformFundedDiscount ?? 0;
       const merchantFundedDiscount = Math.max(0, totalDisc - platSub);
 
       let customerPaymentsSuccessfulTotal = 0;
@@ -829,6 +856,8 @@ export const financeReportService = {
           gamingCenter: { select: { id: true, name: true } },
           status: true,
           paymentState: true,
+          originalAmount: true,
+          discountAmount: true,
           customerPayableAmount: true,
           totalPrice: true,
         },
@@ -932,10 +961,14 @@ export const financeReportService = {
       const pay = payByCust.get(cust.id) ?? { totalPaid: 0, gatewayPaid: 0, walletPaid: 0, cashPaid: 0 };
       const resList = resByCust.get(cust.id) ?? [];
       const paidResCount = resList.filter((r) => r.paymentState === ReservationPaymentState.PAID).length;
-      const completedRes = resList.filter((r) => r.status === ReservationStatus.COMPLETED);
+      const completedRes = resList.filter(
+        (r) =>
+          r.status === ReservationStatus.COMPLETED &&
+          r.paymentState !== ReservationPaymentState.REFUNDED
+      );
       const canceledResCount = resList.filter((r) => r.status === ReservationStatus.CANCELED).length;
       const totalServicePurchased = completedRes.reduce(
-        (acc, r) => acc + Math.round(r.customerPayableAmount || r.totalPrice),
+        (acc, r) => acc + resolveReservationPayableAmount(r),
         0
       );
       const centersMap = new Map<string, string>();

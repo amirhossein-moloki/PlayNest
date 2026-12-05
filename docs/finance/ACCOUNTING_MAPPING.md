@@ -48,13 +48,19 @@ Triggered when service completes and commission/net center payout are recognized
 - **Cr** `4010 Platform Commission Revenue`: `commissionAmount` (if `> 0`)
 
 ### D. Refund Processed (`postRefund`, `sourceType = REFUND`)
+Credit target selected by `refundMethod`:
+- `WALLET`: **Cr** `2010 Customer Wallet Liability`
+- `BANK_TRANSFER`: **Cr** `1010 Platform Bank Accounts`
+- `GATEWAY`: **Cr** `1020 Payment Gateway Clearing`
+
 1. **Pre-settlement refund** (`wasSettledToCenter = false`):
    - **Dr** `2020 Unearned Booking Clearing Liability`: `amount`
-   - **Cr** `2010 Customer Wallet Liability` (if `toCustomerWallet`) OR `1020 Payment Gateway Clearing`: `amount`
-2. **Post-settlement refund** (`wasSettledToCenter = true`):
-   - **Dr** `2030 Gaming Center Payable`: `amount - reversedCommissionAmount` (if `> 0`)
+   - **Cr** `2010` / `1010` / `1020`: `amount`
+2. **Post-settlement refund** (`wasSettledToCenter = true`, resolved via `reservation_settlement:{reservationId}` so 0%-commission bookings are included):
+   - **Dr** `2030 Gaming Center Payable`: `reversedCenterNetAmount` (or `amount + reversedPlatformSubsidyAmount - reversedCommissionAmount`)
    - **Dr** `4010 Platform Commission Revenue`: `reversedCommissionAmount` (if `> 0`)
-   - **Cr** `2010 Customer Wallet Liability` (if `toCustomerWallet`) OR `1020 Payment Gateway Clearing`: `amount`
+   - **Cr** `5010 Platform Campaign Subsidy Expense`: `reversedPlatformSubsidyAmount` (if `> 0`)
+   - **Cr** `2010` / `1010` / `1020`: `amount`
 
 ### E. Post-Withdrawal Shortfall Receivable (`postShortfallReceivable`, `sourceType = SHORTFALL`)
 Recorded when `GamingCenter.walletBalance` is insufficient for settlement reversal:
@@ -69,10 +75,21 @@ Recorded when `GamingCenter.walletBalance` is insufficient for settlement revers
 - **Dr** `2030 Gaming Center Payable`: `amount`
 - **Cr** `1010 Platform Bank Accounts`: `amount`
 
-### H. Platform Expense (`postPlatformExpense`, `sourceType = PLATFORM_EXPENSE`)
+### H. Gateway Clearing Settlement to Bank (`postGatewaySettlementToBank`, `sourceType = GATEWAY_SETTLEMENT`)
+Transfers verified PSP clearing funds into PlayNest bank accounts:
+- **Dr** `1010 Platform Bank Accounts`: `grossAmount - gatewayFeeAmount` (if `> 0`)
+- **Dr** `5020 Gateway & Banking Fee Expense`: `gatewayFeeAmount` (if `> 0`)
+- **Cr** `1020 Payment Gateway Clearing`: `grossAmount`
+
+### I. Receivable Offset Against Payable (`postReceivableOffset`, `sourceType = RECEIVABLE_OFFSET`)
+Settles open `GamingCenterReceivable` balances FIFO against `SettlementBatch` payables:
+- **Dr** `2030 Gaming Center Payable`: `amount`
+- **Cr** `1210 Gaming Center Receivables`: `amount`
+
+### J. Platform Expense (`postPlatformExpense`, `sourceType = PLATFORM_EXPENSE`)
 - **Dr** `5020 Gateway & Banking Fee Expense` (if category in `GATEWAY_FEE`, `BANK_TRANSFER_FEE`) OR `5030 Platform Operating Expenses`: `amount`
 - **Cr** `1010 Platform Bank Accounts`: `amount`
 
-### I. Reversals & Manual Adjustments
+### K. Reversals & Manual Adjustments
 - `reverseJournalEntry`: swaps every `debit` and `credit` line on a new `POSTED` entry (`idempotencyKey = reverse:${originalId}`), sets original entry to `REVERSED`, and inserts an `AccountingAdjustment` record.
 - `createAdjustmentEntry`: posts a manual balanced entry (`sourceType = ADJUSTMENT`) + `AccountingAdjustment` audit record.

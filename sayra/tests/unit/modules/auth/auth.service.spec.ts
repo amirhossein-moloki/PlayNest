@@ -119,7 +119,7 @@ describe('authService', () => {
       expect(MockedQueueSms).toHaveBeenCalled();
     });
 
-    it('should bypass SMS queue and use 000000 when SKIP_OTP is enabled for user', async () => {
+    it('should still queue real SMS with random OTP when SKIP_OTP is enabled for user', async () => {
       MockedQueueSms.mockClear();
       const { env } = await import('../../../../src/config/env');
       const originalSkipOtp = env.SKIP_OTP;
@@ -141,7 +141,12 @@ describe('authService', () => {
             }),
           })
         );
-        expect(MockedQueueSms).not.toHaveBeenCalled();
+        expect(MockedQueueSms).toHaveBeenCalledWith(
+          expect.objectContaining({
+            mobile: NORMALIZED_T_P,
+            parameters: [{ name: 'CODE', value: expect.stringMatching(/^\d{6}$/) }],
+          })
+        );
       } finally {
         (env as any).SKIP_OTP = originalSkipOtp; /* eslint-disable-line @typescript-eslint/no-explicit-any */
       }
@@ -237,7 +242,7 @@ describe('authService', () => {
       expect(MockedQueueSms).toHaveBeenCalled();
     });
 
-    it('should bypass SMS queue and use 000000 when SKIP_OTP is enabled', async () => {
+    it('should still queue real SMS with random OTP when SKIP_OTP is enabled', async () => {
       MockedQueueSms.mockClear();
       const { env } = await import('../../../../src/config/env');
       const originalSkipOtp = env.SKIP_OTP;
@@ -259,7 +264,12 @@ describe('authService', () => {
             }),
           })
         );
-        expect(MockedQueueSms).not.toHaveBeenCalled();
+        expect(MockedQueueSms).toHaveBeenCalledWith(
+          expect.objectContaining({
+            mobile: NORMALIZED_T_P,
+            parameters: [{ name: 'CODE', value: expect.stringMatching(/^\d{6}$/) }],
+          })
+        );
       } finally {
         (env as any).SKIP_OTP = originalSkipOtp; /* eslint-disable-line @typescript-eslint/no-explicit-any */
       }

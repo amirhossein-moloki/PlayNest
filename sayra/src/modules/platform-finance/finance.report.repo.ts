@@ -20,6 +20,7 @@ import {
   WithdrawalRequestStatus,
 } from '@prisma/client';
 import { prisma } from '../../config/prisma';
+import { resolveReservationPayableAmount } from '../payments/payment-calculation';
 import { ResolvedDateRange } from './finance.dates';
 import { toSafeMoneyNumber } from './wallet-reconciliation.util';
 
@@ -51,6 +52,8 @@ export interface OverviewMetricsRaw {
   hybridPaidTotal: number;
   inPersonSalesTotal: number;
   walletChargesTotal: number;
+  platformCashInflowTotal: number;
+  netCustomerPaidAfterRefundsTotal: number;
   grossServiceSales: number;
   netServiceSales: number;
   refundSuccessfulTotal: number;
@@ -98,9 +101,9 @@ export async function fetchOverviewMetrics(
 
   const [
     paymentGroups,
-    hybridPaymentsAgg,
+    hybridCandidatePayments,
     walletChargesAgg,
-    completedReservationsAgg,
+    completedReservationRows,
     refundSuccessAgg,
     refundPendingAgg,
     refundFailedAgg,
@@ -136,13 +139,13 @@ export async function fetchOverviewMetrics(
       _sum: { amount: true, walletAmount: true, gatewayFeeAmount: true },
       _count: { _all: true },
     }),
-    prisma.payment.aggregate({
+    prisma.payment.findMany({
       where: {
         ...paymentWhere,
         walletAmount: { gt: 0 },
         provider: { not: PaymentProvider.MANUAL },
       },
-      _sum: { amount: true, walletAmount: true },
+      select: { amount: true, walletAmount: true },
     }),
     filters.gamingCenterId
       ? Promise.resolve({ _sum: { amount: 0 } })
@@ -150,13 +153,14 @@ export async function fetchOverviewMetrics(
           where: { status: WalletChargeStatus.PAID, paidAt: df },
           _sum: { amount: true },
         }),
-    prisma.reservation.aggregate({
+    prisma.reservation.findMany({
       where: {
         status: ReservationStatus.COMPLETED,
+        paymentState: { not: ReservationPaymentState.REFUNDED },
         completedAt: df,
         ...gcFilter,
       },
-      _sum: {
+      select: {
         originalAmount: true,
         totalPrice: true,
         customerPayableAmount: true,
@@ -301,7 +305,12 @@ export async function fetchOverviewMetrics(
       where: { ...paymentWhere, reservationId: { not: null } },
     }),
     prisma.reservation.count({
-      where: { status: ReservationStatus.COMPLETED, completedAt: df, ...gcFilter },
+      where: {
+        status: ReservationStatus.COMPLETED,
+        paymentState: { not: ReservationPaymentState.REFUNDED },
+        completedAt: df,
+        ...gcFilter,
+      },
     }),
     prisma.reservation.count({
       where: { status: ReservationStatus.CANCELED, canceledAt: df, ...gcFilter },
@@ -401,14 +410,29 @@ export async function fetchOverviewMetrics(
       });
   gatewayFeesTotal += toSafeMoneyNumber(gatewayFeeExpensesAgg._sum.totalAmount);
 
-  const grossServiceSales = toSafeMoneyNumber(
-    (completedReservationsAgg._sum.originalAmount ?? 0) > 0
-      ? completedReservationsAgg._sum.originalAmount
-      : completedReservationsAgg._sum.totalPrice
-  );
-  const netServiceSales = toSafeMoneyNumber(completedReservationsAgg._sum.customerPayableAmount);
-  const totalResDiscount = toSafeMoneyNumber(completedReservationsAgg._sum.discountAmount);
-  const totalResPlatformSubsidy = toSafeMoneyNumber(completedReservationsAgg._sum.platformFundedDiscount);
+  let grossServiceSales = 0;
+  let netServiceSales = 0;
+  let totalResDiscount = 0;
+  let totalResPlatformSubsidy = 0;
+  for (const r of completedReservationRows) {
+    const orig = Number(r.originalAmount ?? 0);
+    const disc = Number(r.discountAmount ?? 0);
+    const totalP = Number(r.totalPrice ?? 0);
+    const rowGross = orig > 0 ? orig : totalP + disc;
+    grossServiceSales += rowGross;
+    netServiceSales += resolveReservationPayableAmount(r);
+    totalResDiscount += disc;
+    totalResPlatformSubsidy += Number(r.platformFundedDiscount ?? 0);
+  }
+
+  const hybridPaidTotal = hybridCandidatePayments.reduce((sum, p) => {
+    const amt = Number(p.amount ?? 0);
+    const wal = Number(p.walletAmount ?? 0);
+    return wal > 0 && wal < amt ? sum + amt : sum;
+  }, 0);
+  const walletChargesTotal = toSafeMoneyNumber(walletChargesAgg._sum.amount);
+  const refundSuccessfulTotal =
+    toSafeMoneyNumber(refundSuccessAgg._sum.amount) + legacyWalletOnlyRefundTotal;
 
   const commissionCalculatedTotal = toSafeMoneyNumber(commissionAllAgg._sum.commissionAmount);
   const commissionConfirmedTotal = toSafeMoneyNumber(commissionConfirmedAgg._sum.commissionAmount);
@@ -431,12 +455,14 @@ export async function fetchOverviewMetrics(
     customerPaidTotal,
     gatewayPaidTotal,
     walletPaidTotal,
-    hybridPaidTotal: toSafeMoneyNumber(hybridPaymentsAgg._sum.amount),
+    hybridPaidTotal,
     inPersonSalesTotal,
-    walletChargesTotal: toSafeMoneyNumber(walletChargesAgg._sum.amount),
+    walletChargesTotal,
+    platformCashInflowTotal: walletChargesTotal + gatewayPaidTotal,
+    netCustomerPaidAfterRefundsTotal: Math.max(0, customerPaidTotal - refundSuccessfulTotal),
     grossServiceSales,
     netServiceSales,
-    refundSuccessfulTotal: toSafeMoneyNumber(refundSuccessAgg._sum.amount) + legacyWalletOnlyRefundTotal,
+    refundSuccessfulTotal,
     refundPendingTotal: toSafeMoneyNumber(refundPendingAgg._sum.amount),
     refundFailedTotal: toSafeMoneyNumber(refundFailedAgg._sum.amount),
     customerWalletLiability: toSafeMoneyNumber(custWalletAgg._sum.walletBalance),

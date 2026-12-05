@@ -17,6 +17,7 @@ import { NotificationStation } from '../notifications/notifications.station';
 import { commissionsStation } from '../commissions/commissions.station';
 import { discountsStation } from '../discounts/discounts.station';
 import { accountingService } from '../accounting/accounting.service';
+import { resolveReservationSettlementReversalContext } from '../accounting/refund-settlement-context.util';
 import { auditService } from '../audit/audit.station';
 
 export interface RequestRefundInput {
@@ -279,6 +280,11 @@ const requestRefund = async (input: RequestRefundInput) => {
         }
 
         let reversedCommissionAmount = 0;
+        let reversedCenterNetAmount = 0;
+        let hasCenterNetFromLedger = false;
+        let reversedPlatformSubsidyAmount = 0;
+        let wasSettledToCenter = false;
+        let shortfallReceivableId: string | null = null;
 
         if (payment.reservationId) {
           const newPaymentState = isFullyRefunded
@@ -291,13 +297,14 @@ const requestRefund = async (input: RequestRefundInput) => {
           });
 
           if (newPaymentState === ReservationPaymentState.REFUNDED) {
+            let earningRevComm = 0;
             if (typeof commissionsStation?.reverseCommissionForReservation === 'function') {
               const rev = await commissionsStation.reverseCommissionForReservation(
                 payment.reservationId,
                 { reason: reason || `Payment ${payment.id} fully refunded` },
                 tx
               );
-              reversedCommissionAmount = (rev as { commissionAmount?: number } | null)?.commissionAmount ?? 0;
+              earningRevComm = (rev as { commissionAmount?: number } | null)?.commissionAmount ?? 0;
             }
             if (typeof discountsStation?.releaseDiscountForReservation === 'function') {
               await Promise.resolve(
@@ -308,6 +315,22 @@ const requestRefund = async (input: RequestRefundInput) => {
                 )
               ).catch(() => {});
             }
+
+            const reversalCtx = await resolveReservationSettlementReversalContext(
+              tx,
+              payment.reservationId
+            );
+            wasSettledToCenter = reversalCtx.wasSettledToCenter || earningRevComm > 0;
+            reversedCommissionAmount =
+              reversalCtx.reversedCommissionAmount !== undefined
+                ? reversalCtx.reversedCommissionAmount
+                : earningRevComm;
+            reversedPlatformSubsidyAmount = reversalCtx.reversedPlatformSubsidyAmount;
+            if (reversalCtx.reversedCenterNetAmount !== undefined) {
+              hasCenterNetFromLedger = true;
+              reversedCenterNetAmount = reversalCtx.reversedCenterNetAmount;
+            }
+            shortfallReceivableId = reversalCtx.shortfallReceivableId;
           }
         } else if (payment.groupBookingId) {
           if (isFullyRefunded) {
@@ -329,13 +352,14 @@ const requestRefund = async (input: RequestRefundInput) => {
                 select: { id: true },
               });
               for (const child of children) {
+                let childRevComm = 0;
                 if (typeof commissionsStation?.reverseCommissionForReservation === 'function') {
                   const rev = await commissionsStation.reverseCommissionForReservation(
                     child.id,
                     { reason: reason || `Group payment ${payment.id} fully refunded` },
                     tx
                   );
-                  reversedCommissionAmount += (rev as { commissionAmount?: number } | null)?.commissionAmount ?? 0;
+                  childRevComm = (rev as { commissionAmount?: number } | null)?.commissionAmount ?? 0;
                 }
                 if (typeof discountsStation?.releaseDiscountForReservation === 'function') {
                   await Promise.resolve(
@@ -346,15 +370,38 @@ const requestRefund = async (input: RequestRefundInput) => {
                     )
                   ).catch(() => {});
                 }
+
+                const childCtx = await resolveReservationSettlementReversalContext(tx, child.id);
+                if (childCtx.wasSettledToCenter || childRevComm > 0) {
+                  wasSettledToCenter = true;
+                }
+                reversedCommissionAmount +=
+                  childCtx.reversedCommissionAmount !== undefined
+                    ? childCtx.reversedCommissionAmount
+                    : childRevComm;
+                reversedPlatformSubsidyAmount += childCtx.reversedPlatformSubsidyAmount;
+                if (childCtx.reversedCenterNetAmount !== undefined) {
+                  hasCenterNetFromLedger = true;
+                  reversedCenterNetAmount += childCtx.reversedCenterNetAmount;
+                }
+                if (!shortfallReceivableId && childCtx.shortfallReceivableId) {
+                  shortfallReceivableId = childCtx.shortfallReceivableId;
+                }
               }
             }
           }
         }
 
-        if (reversedCommissionAmount > 0 && typeof tx.refund?.update === 'function') {
+        if (
+          (reversedCommissionAmount > 0 || shortfallReceivableId) &&
+          typeof tx.refund?.update === 'function'
+        ) {
           await tx.refund.update({
             where: { id: updated.id },
-            data: { reversedCommissionAmount },
+            data: {
+              ...(reversedCommissionAmount > 0 ? { reversedCommissionAmount } : {}),
+              ...(shortfallReceivableId ? { shortfallReceivableId } : {}),
+            },
           });
         }
 
@@ -365,8 +412,11 @@ const requestRefund = async (input: RequestRefundInput) => {
             customerAccountId: paymentCustomerAccountId,
             amount: updated.amount,
             toCustomerWallet: effectiveMethod === RefundMethod.WALLET,
-            wasSettledToCenter: reversedCommissionAmount > 0,
+            refundMethod: effectiveMethod,
+            wasSettledToCenter,
             reversedCommissionAmount,
+            ...(hasCenterNetFromLedger ? { reversedCenterNetAmount } : {}),
+            reversedPlatformSubsidyAmount,
             currency: updated.currency,
             processedAt: now,
           },

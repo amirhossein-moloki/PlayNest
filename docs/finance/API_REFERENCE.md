@@ -42,6 +42,7 @@ Every Platform Finance route enforces:
 | `/settlements` | `GET` | `FINANCE_DETAIL_READ` | Gaming center withdrawal requests (separating confirmed bank-referenced `PAID` from unconfirmed) & `SettlementBatch` list |
 | `/settlements/:id` | `GET` | `FINANCE_DETAIL_READ` | Single withdrawal settlement or settlement batch detail |
 | `/settlements/batches` | `POST` | `FINANCE_MUTATE` | Create `SettlementBatch` for `(gamingCenterId, periodStart, periodEnd)` with automatic `GamingCenterReceivable` offset |
+| `/settlements/batches/:id/finalize` | `POST` | `FINANCE_MUTATE` | Finalize `SettlementBatch` with FIFO `GamingCenterReceivable` offset (`RECEIVABLE_OFFSET` GL + wallet tx) and optional immediate bank payout (`payNow`, requires `bankReference`) |
 | `/transactions` | `GET` | `FINANCE_DETAIL_READ` | Unified transaction ledger filterable by `type` (`PAYMENT`, `WALLET_CHARGE`, `REFUND`, `CUSTOMER_WITHDRAWAL`, `GAMING_CENTER_WITHDRAWAL`, `COMMISSION`, `SETTLEMENT`, `PLATFORM_EXPENSE`), `paymentMethod`, `status`, `providerRef`, `bankRef`, `minAmount`, `maxAmount` |
 | `/refunds` | `GET` | `FINANCE_DETAIL_READ` | Refunds with reversed commission amounts & linked `SETTLEMENT_REVERSAL_SHORTFALL` receivables |
 | `/reports/monthly` | `GET` | `FINANCE_SUMMARY_READ` (`FINANCE_EXPORT` for CSV/XLSX) | Monthly breakdown across `scope` (`PLATFORM`, `GAMING_CENTER`, `CUSTOMER`); supports `?format=json\|csv\|xlsx` |
@@ -70,6 +71,7 @@ Every Platform Finance route enforces:
 | `/accounting/journal-entries` | `POST` | `FINANCE_MUTATE` | Post balanced manual `ADJUSTMENT` journal entry (requires `idempotencyKey` & open period) |
 | `/accounting/journal-entries/:id/reverse` | `POST` | `FINANCE_MUTATE` | Post opposite balanced reversal entry & mark original `REVERSED` |
 | `/accounting/periods/:code/close` | `POST` | `FINANCE_MUTATE` | Close period `YYYY-MM` preventing further entries on that month |
+| `/accounting/gateway-settlements` | `POST` | `FINANCE_MUTATE` | Record PSP gateway clearing settlement into platform bank accounts (`Dr 1010` / optional `Dr 5020` / `Cr 1020`) |
 | `/reconciliation/run` | `POST` | `FINANCE_MUTATE` | Run wallet, payment-to-ledger, refund, and trial balance discrepancy checks (`ReconciliationRun`) |
 | `/reconciliation/runs` | `GET` | `FINANCE_DETAIL_READ` | List recent reconciliation runs & non-`MATCHED` `ReconciliationRecord` rows |
 | `/reservations/:id/resolve-no-show` | `POST` | `FINANCE_MUTATE` | Resolve paid `NO_SHOW` reservation as `SETTLED_TO_CENTER` or `REFUNDED_TO_CUSTOMER` |

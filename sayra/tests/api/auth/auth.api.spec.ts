@@ -140,6 +140,7 @@ describe('Authentication API', () => {
           consumedAt: null,
         });
         (prisma.phoneOtp.update as any).mockResolvedValue({ id: 'o-user-skip', attempts: 1 });
+        MockedArgon2.verify.mockResolvedValue(false);
 
         const verifyRes = await request(app).post('/api/v1/auth/user/otp/verify').send({ phone, code: '123456' });
         expect(verifyRes.status).toBe(httpStatus.UNAUTHORIZED);

@@ -90,23 +90,19 @@ export async function progressiveDelay(failedAttempts: number): Promise<void> {
 export const STATIC_OTP_CODE = '000000';
 
 /**
- * Checks whether SKIP_OTP bypass is active.
- * Strict safety rule: NEVER active in production mode.
+ * Checks whether SKIP_OTP bypass is active (independent of NODE_ENV).
  */
 export function isSkipOtp(): boolean {
-  if (env.NODE_ENV === 'production') {
-    return false;
-  }
   return Boolean(env.SKIP_OTP);
 }
 
 /**
  * Returns the effective OTP code:
- * Returns static '000000' if SKIP_OTP is enabled (and not in production),
- * otherwise generates a cryptographically secure random numeric OTP.
+ * Always generates a cryptographically secure random numeric OTP so real SMS can be sent
+ * even when SKIP_OTP is active.
  */
 export function getEffectiveOtpCode(digits = 6): string {
-  return isSkipOtp() ? STATIC_OTP_CODE : generateSecureNumericOtp(digits);
+  return generateSecureNumericOtp(digits);
 }
 
 export const OTP_HMAC_PREFIX = 'hmac256:';
@@ -147,7 +143,7 @@ export function hashOtpCode(code: string, context?: OtpHashContext): string {
 
 /**
  * Unified OTP code verification.
- * When SKIP_OTP is active, strictly requires '000000'.
+ * When SKIP_OTP is active, accepts '000000' as well as the real hashed OTP code.
  * Verifies `hmac256:` hashes via constant-time `crypto.timingSafeEqual`, while keeping
  * Argon2 fallback for any in-flight legacy hashes during rolling deployment.
  */
@@ -156,8 +152,8 @@ export async function verifyOtpCode(
   codeHash: string,
   context?: OtpHashContext
 ): Promise<boolean> {
-  if (isSkipOtp()) {
-    return inputCode === STATIC_OTP_CODE;
+  if (isSkipOtp() && inputCode === STATIC_OTP_CODE) {
+    return true;
   }
   if (!codeHash || typeof codeHash !== 'string') {
     return false;

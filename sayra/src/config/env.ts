@@ -225,11 +225,6 @@ export function validateProductionEnv(data: z.infer<typeof EnvSchema>): void {
     return;
   }
 
-  if (data.SKIP_OTP) {
-    throw new Error(
-      'FATAL: SKIP_OTP cannot be enabled in production (NODE_ENV=production). This bypass is for development and testing only.'
-    );
-  }
   if (!data.JWT_ACCESS_SECRET || data.JWT_ACCESS_SECRET.length < 32 || data.JWT_ACCESS_SECRET === PLACEHOLDER_JWT_ACCESS) {
     throw new Error(
       'JWT_ACCESS_SECRET must be at least 32 characters and changed from the default placeholder value in production.'

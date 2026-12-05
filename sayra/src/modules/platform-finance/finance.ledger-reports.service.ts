@@ -20,6 +20,7 @@ import { prisma } from '../../config/prisma';
 import { accountingService } from '../accounting/accounting.service';
 import { auditService } from '../audit/audit.station';
 import { commissionsStation } from '../commissions/commissions.station';
+import { GamingCenterWalletRepo } from '../gaming-center-wallet/gamingCenterWallet.repo';
 import { walletService } from '../wallet/wallet.station';
 import {
   buildMonthlyBuckets,
@@ -522,6 +523,367 @@ export const financeLedgerReportsService = {
         commissionAmount: toSafeMoneyNumber(it.commissionAmount),
         netAmount: toSafeMoneyNumber(it.netAmount),
       })),
+    };
+  },
+
+  async finalizeSettlementBatch(
+    batchId: string,
+    input: {
+      payNow?: boolean;
+      bankReference?: string;
+      destinationIbanMasked?: string;
+      notes?: string;
+    },
+    adminId: string
+  ) {
+    const now = new Date();
+    const payNow = Boolean(input.payNow);
+    const trimmedBankRef = input.bankReference?.trim() || '';
+
+    const result = await prisma.$transaction(async (tx) => {
+      const batch = await tx.settlementBatch.findUnique({
+        where: { id: batchId },
+        include: { items: true },
+      });
+      if (!batch) {
+        throw new AppError('SettlementBatch not found.', httpStatus.NOT_FOUND);
+      }
+      if (!batch.gamingCenterId) {
+        throw new AppError(
+          'SettlementBatch must be scoped to a gamingCenterId before finalization.',
+          httpStatus.BAD_REQUEST
+        );
+      }
+      if (
+        batch.status === SettlementBatchStatus.PAID ||
+        batch.status === SettlementBatchStatus.CANCELED ||
+        batch.status === SettlementBatchStatus.FAILED
+      ) {
+        throw new AppError(
+          `Cannot finalize settlement batch in status ${batch.status}.`,
+          httpStatus.CONFLICT
+        );
+      }
+
+      const gc =
+        (await GamingCenterWalletRepo.findGamingCenterForUpdate(batch.gamingCenterId, tx)) ||
+        (await tx.gamingCenter.findUnique({ where: { id: batch.gamingCenterId } }));
+      if (!gc) {
+        throw new AppError('GamingCenter not found.', httpStatus.NOT_FOUND);
+      }
+
+      const netPayable = Math.max(0, toSafeMoneyNumber(batch.netPayableTotal));
+      let availableBalance = Math.max(0, (gc.walletBalance ?? 0) - (gc.reservedBalance ?? 0));
+      let actualOffset = toSafeMoneyNumber(batch.receivableOffset);
+      let finalPayout = toSafeMoneyNumber(batch.finalPayoutAmount);
+
+      const plannedOffsets: Array<{
+        recId: string;
+        applied: number;
+        newSettled: number;
+        newRemaining: number;
+        newStatus: ReceivableStatus;
+      }> = [];
+
+      if (batch.status === SettlementBatchStatus.DRAFT) {
+        actualOffset = 0;
+        const maxOffsetCap = Math.min(netPayable, availableBalance);
+
+        const openReceivables = await tx.gamingCenterReceivable.findMany({
+          where: {
+            gamingCenterId: batch.gamingCenterId,
+            status: { in: [ReceivableStatus.OPEN, ReceivableStatus.PARTIALLY_SETTLED] },
+          },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        });
+
+        let remainingBudget = maxOffsetCap;
+        for (const rec of openReceivables) {
+          if (remainingBudget <= 0) break;
+          const recRemaining = Math.max(0, toSafeMoneyNumber(rec.remainingAmount));
+          if (recRemaining <= 0) continue;
+
+          const applied = Math.min(recRemaining, remainingBudget);
+          const newSettled = toSafeMoneyNumber(rec.settledAmount) + applied;
+          const newRemaining = recRemaining - applied;
+          const newStatus =
+            newRemaining === 0 ? ReceivableStatus.SETTLED : ReceivableStatus.PARTIALLY_SETTLED;
+
+          plannedOffsets.push({
+            recId: rec.id,
+            applied,
+            newSettled,
+            newRemaining,
+            newStatus,
+          });
+
+          actualOffset += applied;
+          remainingBudget -= applied;
+        }
+
+        finalPayout = Math.max(0, netPayable - actualOffset);
+      }
+
+      const postOffsetAvailable =
+        batch.status === SettlementBatchStatus.DRAFT
+          ? Math.max(0, availableBalance - actualOffset)
+          : availableBalance;
+      if (payNow && finalPayout > 0) {
+        if (!trimmedBankRef) {
+          throw new AppError(
+            'A valid bankReference is required when payNow is true and finalPayoutAmount > 0.',
+            httpStatus.BAD_REQUEST,
+            { code: 'PAYMENT_REFERENCE_REQUIRED' }
+          );
+        }
+
+        if (postOffsetAvailable < finalPayout) {
+          throw new AppError(
+            `Insufficient wallet balance for batch payout. Required: ${finalPayout}, Available: ${postOffsetAvailable}`,
+            httpStatus.CONFLICT
+          );
+        }
+      }
+
+      for (const offsetItem of plannedOffsets) {
+        await tx.gamingCenterReceivable.update({
+          where: { id: offsetItem.recId },
+          data: {
+            settledAmount: BigInt(offsetItem.newSettled),
+            remainingAmount: BigInt(offsetItem.newRemaining),
+            status: offsetItem.newStatus,
+          },
+        });
+
+        const offsetId = `${batch.id}:${offsetItem.recId}`;
+        await tx.gamingCenterWalletTransaction.create({
+          data: {
+            gamingCenterId: batch.gamingCenterId,
+            grossAmount: 0,
+            commissionAmount: 0,
+            amount: -offsetItem.applied,
+            walletDelta: -offsetItem.applied,
+            reservedDelta: 0,
+            currency: batch.currency || 'IRR',
+            type: GamingCenterWalletTransactionType.RECEIVABLE_OFFSET,
+            idempotencyKey: `receivable_offset:${offsetId}`,
+            note: `تهاتر بدهی ${offsetItem.recId} از بسته تسویه ${batch.batchCode}`,
+            metadata: {
+              settlementBatchId: batch.id,
+              receivableId: offsetItem.recId,
+              offsetAmount: offsetItem.applied,
+            },
+          },
+        });
+
+        await accountingService.postReceivableOffset(
+          {
+            offsetId,
+            gamingCenterId: batch.gamingCenterId,
+            receivableId: offsetItem.recId,
+            settlementBatchId: batch.id,
+            amount: offsetItem.applied,
+            currency: batch.currency || 'IRR',
+            offsetAt: now,
+            createdByAdminId: adminId,
+          },
+          tx
+        );
+      }
+
+      if (plannedOffsets.length > 0 && actualOffset > 0) {
+        await tx.gamingCenter.update({
+          where: { id: batch.gamingCenterId },
+          data: { walletBalance: { decrement: actualOffset } },
+        });
+        availableBalance = postOffsetAvailable;
+      }
+
+      if (payNow && finalPayout > 0) {
+
+        await tx.gamingCenter.update({
+          where: { id: batch.gamingCenterId },
+          data: { walletBalance: { decrement: finalPayout } },
+        });
+
+        await tx.gamingCenterWalletTransaction.create({
+          data: {
+            gamingCenterId: batch.gamingCenterId,
+            grossAmount: 0,
+            commissionAmount: 0,
+            amount: -finalPayout,
+            walletDelta: -finalPayout,
+            reservedDelta: 0,
+            currency: batch.currency || 'IRR',
+            type: GamingCenterWalletTransactionType.WITHDRAWAL_PAID,
+            idempotencyKey: `settlement_batch_paid:${batch.id}`,
+            note: `پرداخت بسته تسویه ${batch.batchCode}. کد پیگیری: ${trimmedBankRef}`,
+            metadata: {
+              settlementBatchId: batch.id,
+              bankReference: trimmedBankRef,
+            },
+          },
+        });
+
+        await tx.payout.create({
+          data: {
+            settlementBatchId: batch.id,
+            recipientType: 'GAMING_CENTER',
+            gamingCenterId: batch.gamingCenterId,
+            amount: BigInt(finalPayout),
+            currency: batch.currency || 'IRR',
+            status: PayoutStatus.PAID,
+            destinationIbanMasked: input.destinationIbanMasked ?? null,
+            bankReference: trimmedBankRef,
+            approvedByAdminId: adminId,
+            paidAt: now,
+          },
+        });
+
+        await accountingService.postGamingCenterWithdrawalPaid(
+          {
+            withdrawalId: `batch:${batch.id}`,
+            gamingCenterId: batch.gamingCenterId,
+            amount: finalPayout,
+            currency: batch.currency || 'IRR',
+            paidAt: now,
+            paymentReference: trimmedBankRef,
+          },
+          tx
+        );
+      }
+
+      const updatedBatch = await tx.settlementBatch.update({
+        where: { id: batch.id },
+        data: {
+          status: payNow ? SettlementBatchStatus.PAID : SettlementBatchStatus.APPROVED,
+          receivableOffset: BigInt(actualOffset),
+          finalPayoutAmount: BigInt(finalPayout),
+          paidAmount: payNow ? BigInt(finalPayout) : batch.paidAmount,
+          approvedByAdminId: adminId,
+          approvedAt: batch.approvedAt ?? now,
+          paidAt: payNow ? now : batch.paidAt,
+          notes: input.notes ?? batch.notes,
+        },
+        include: { items: true, payouts: true },
+      });
+
+      return updatedBatch;
+    });
+
+    await auditService.recordLog({
+      platformAdminId: adminId,
+      gamingCenterId: result.gamingCenterId ?? undefined,
+      action: payNow ? 'SETTLEMENT_BATCH_PAID' : 'SETTLEMENT_BATCH_APPROVED',
+      entity: 'SettlementBatch',
+      entityId: result.id,
+      newData: {
+        status: result.status,
+        receivableOffset: toSafeMoneyNumber(result.receivableOffset),
+        finalPayoutAmount: toSafeMoneyNumber(result.finalPayoutAmount),
+        paidAmount: toSafeMoneyNumber(result.paidAmount),
+        bankReference: trimmedBankRef || null,
+      },
+    });
+
+    return {
+      ...result,
+      grossSalesTotal: toSafeMoneyNumber(result.grossSalesTotal),
+      commissionTotal: toSafeMoneyNumber(result.commissionTotal),
+      netPayableTotal: toSafeMoneyNumber(result.netPayableTotal),
+      receivableOffset: toSafeMoneyNumber(result.receivableOffset),
+      finalPayoutAmount: toSafeMoneyNumber(result.finalPayoutAmount),
+      paidAmount: toSafeMoneyNumber(result.paidAmount),
+      items: result.items.map((it) => ({
+        ...it,
+        grossAmount: toSafeMoneyNumber(it.grossAmount),
+        commissionAmount: toSafeMoneyNumber(it.commissionAmount),
+        netAmount: toSafeMoneyNumber(it.netAmount),
+      })),
+      payouts: result.payouts.map((p) => ({
+        ...p,
+        amount: toSafeMoneyNumber(p.amount),
+        bankTransferFee: toSafeMoneyNumber(p.bankTransferFee),
+      })),
+    };
+  },
+
+  async recordGatewaySettlement(
+    input: {
+      settlementId: string;
+      grossAmount: number;
+      gatewayFeeAmount?: number;
+      bankReference?: string;
+      settledAt?: string;
+      currency?: string;
+      gamingCenterId?: string;
+    },
+    adminId: string
+  ) {
+    const grossAmount = Math.max(0, Math.round(input.grossAmount));
+    const gatewayFeeAmount = Math.max(0, Math.round(input.gatewayFeeAmount || 0));
+    const settledAt = input.settledAt ? new Date(input.settledAt) : new Date();
+
+    const entry = await accountingService.postGatewaySettlementToBank({
+      settlementId: input.settlementId,
+      grossAmount,
+      gatewayFeeAmount,
+      bankReference: input.bankReference ?? null,
+      settledAt,
+      currency: input.currency || 'IRR',
+      createdByAdminId: adminId,
+      gamingCenterId: input.gamingCenterId ?? null,
+    });
+
+    await auditService.recordLog({
+      platformAdminId: adminId,
+      gamingCenterId: input.gamingCenterId ?? undefined,
+      action: 'GATEWAY_SETTLEMENT_RECORDED',
+      entity: 'JournalEntry',
+      entityId: entry?.id || `je:gw_settlement:${input.settlementId}`,
+      newData: {
+        settlementId: input.settlementId,
+        grossAmount,
+        gatewayFeeAmount,
+        netBankAmount: grossAmount - gatewayFeeAmount,
+        bankReference: input.bankReference ?? null,
+      },
+    });
+
+    const rawEntry = entry as (typeof entry & {
+      entryNumber?: bigint | number | null;
+      lines?: Array<Record<string, unknown>>;
+    }) | null;
+
+    return {
+      settlementId: input.settlementId,
+      grossAmount,
+      gatewayFeeAmount,
+      netBankAmount: grossAmount - gatewayFeeAmount,
+      bankReference: input.bankReference ?? null,
+      settledAt: settledAt.toISOString(),
+      journalEntry: rawEntry
+        ? {
+            id: rawEntry.id,
+            ...(rawEntry.entryNumber !== undefined
+              ? { entryNumber: toSafeMoneyNumber(rawEntry.entryNumber) }
+              : {}),
+            entryDate: rawEntry.entryDate,
+            periodCode: rawEntry.periodCode,
+            status: rawEntry.status,
+            sourceType: rawEntry.sourceType,
+            sourceId: rawEntry.sourceId,
+            idempotencyKey: rawEntry.idempotencyKey,
+            description: rawEntry.description,
+            lines: Array.isArray(rawEntry.lines)
+              ? rawEntry.lines.map((l) => ({
+                  ...l,
+                  debit: toSafeMoneyNumber(l.debit as bigint | number | null | undefined),
+                  credit: toSafeMoneyNumber(l.credit as bigint | number | null | undefined),
+                }))
+              : [],
+          }
+        : null,
     };
   },
 

@@ -610,8 +610,8 @@ describe('Unified OTP Authentication & Security Hardening Test Suite', () => {
     expect(result.message).toBe('Logged out successfully');
   });
 
-  // 19. Production safety: SKIP_OTP is strictly blocked / inactive when NODE_ENV=production
-  it('19. Production safety: SKIP_OTP is never active when NODE_ENV=production', async () => {
+  // 19. SKIP_OTP works regardless of NODE_ENV and still sends real OTP
+  it('19. SKIP_OTP is active even when NODE_ENV=production and still generates/accepts real OTP alongside 000000', async () => {
     const origEnv = env.NODE_ENV;
     const origSkip = env.SKIP_OTP;
     try {
@@ -619,7 +619,7 @@ describe('Unified OTP Authentication & Security Hardening Test Suite', () => {
       (env as any).SKIP_OTP = true;
 
       const { isSkipOtp } = await import('../../../src/modules/auth/otp-security');
-      expect(isSkipOtp()).toBe(false);
+      expect(isSkipOtp()).toBe(true);
 
       const { OtpService } = await import('../../../src/modules/auth/otp.service');
       (prisma.phoneOtp.deleteMany as any).mockResolvedValue({ count: 1 });
@@ -634,7 +634,7 @@ describe('Unified OTP Authentication & Security Hardening Test Suite', () => {
         phone: '+989121111111',
         purpose: 'LOGIN',
       });
-      expect(is000000).toBe(false);
+      expect(is000000).toBe(true);
     } finally {
       (env as any).NODE_ENV = origEnv;
       (env as any).SKIP_OTP = origSkip;

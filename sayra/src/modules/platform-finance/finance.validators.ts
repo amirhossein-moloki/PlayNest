@@ -392,6 +392,40 @@ export const createSettlementBatchSchema = z.object({
   }),
 });
 
+export const finalizeSettlementBatchSchema = z.object({
+  params: z.object({
+    id: z.string().trim().min(1),
+  }),
+  body: z.object({
+    payNow: z.boolean().optional().default(false),
+    bankReference: z.string().trim().min(2).max(120).optional(),
+    destinationIbanMasked: z.string().trim().max(64).optional(),
+    notes: z.string().trim().max(500).optional(),
+  }),
+});
+
+export const recordGatewaySettlementSchema = z.object({
+  body: z
+    .object({
+      settlementId: z.string().trim().min(3).max(120),
+      grossAmount: z.number().int().positive(),
+      gatewayFeeAmount: z.number().int().min(0).optional().default(0),
+      bankReference: z.string().trim().min(2).max(120).optional(),
+      settledAt: z.string().datetime().optional(),
+      currency: z.enum(['IRR', 'IRT']).optional().default('IRR'),
+      gamingCenterId: z.string().trim().min(1).optional(),
+    })
+    .superRefine((data, ctx) => {
+      if ((data.gatewayFeeAmount ?? 0) > data.grossAmount) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['gatewayFeeAmount'],
+          message: 'gatewayFeeAmount cannot exceed grossAmount.',
+        });
+      }
+    }),
+});
+
 export const resolveNoShowSchema = z.object({
   params: z.object({
     id: z.string().trim().min(1),

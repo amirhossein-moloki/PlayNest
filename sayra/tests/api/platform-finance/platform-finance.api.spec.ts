@@ -2,7 +2,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import request from 'supertest';
-import { FinanceAdminRole, FinanceExportFormat, FinanceExportStatus, PaymentMethod, PaymentProvider, PaymentStatus, RefundMethod, RefundStatus, SessionActorType, UserRole, WithdrawalRequestStatus } from '@prisma/client';
+import { FinanceAdminRole, FinanceExportFormat, FinanceExportStatus, PaymentMethod, PaymentProvider, PaymentStatus, RefundMethod, RefundStatus, ReceivableStatus, SessionActorType, SettlementBatchStatus, UserRole, WithdrawalRequestStatus } from '@prisma/client';
 import app from '../../../src/app';
 import { prisma } from '../../../src/config/prisma';
 import { generateAccessToken } from '../../../src/modules/auth/auth.tokens';
@@ -414,6 +414,8 @@ describe('Platform Admin Finance API & Security Suite (/api/v1/platform-admin/fi
       expect(ovRes.body.data.metrics.customerPaidTotal).toBe(1300000);
       expect(ovRes.body.data.metrics.gatewayPaidTotal).toBe(800000);
       expect(ovRes.body.data.metrics.walletPaidTotal).toBe(200000);
+      expect(ovRes.body.data.metrics.platformCashInflowTotal).toBe(800000);
+      expect(ovRes.body.data.metrics.netCustomerPaidAfterRefundsTotal).toBe(1300000);
       expect(ovRes.body.data.metrics.inPersonSalesTotal).toBe(300000);
       expect(ovRes.body.data.metrics.commissionNetRevenue).toBe(100000);
     });
@@ -638,6 +640,117 @@ describe('Platform Admin Finance API & Security Suite (/api/v1/platform-admin/fi
       expect(authDownload.status).toBe(200);
       expect(authDownload.headers['content-disposition']).toContain('attachment;');
       expect(authDownload.text).toContain('customerPaidTotal');
+    });
+
+    it('records gateway settlement to bank and finalizes settlement batch with FIFO offset & payout', async () => {
+      prismaAny.chartOfAccount.findMany.mockResolvedValue([
+        { id: 'coa-1010', code: '1010', name: 'Platform Bank Accounts', type: 'ASSET', normalBalance: 'DEBIT' },
+        { id: 'coa-1020', code: '1020', name: 'Payment Gateway Clearing', type: 'ASSET', normalBalance: 'DEBIT' },
+        { id: 'coa-1210', code: '1210', name: 'Gaming Center Receivables', type: 'ASSET', normalBalance: 'DEBIT' },
+        { id: 'coa-2030', code: '2030', name: 'Gaming Center Payable', type: 'LIABILITY', normalBalance: 'CREDIT' },
+        { id: 'coa-5020', code: '5020', name: 'Gateway & Banking Fee Expense', type: 'EXPENSE', normalBalance: 'DEBIT' },
+      ]);
+      prismaAny.accountingPeriod.findUnique.mockResolvedValue({
+        id: 'period-2026-12',
+        code: '2026-12',
+        year: 2026,
+        month: 12,
+        status: 'OPEN',
+      });
+
+      const forbiddenGw = await request(app)
+        .post('/api/v1/platform-admin/finance/accounting/gateway-settlements')
+        .set('Authorization', `Bearer ${viewerToken}`)
+        .send({ settlementId: 'gw-1', grossAmount: 900000 });
+      expect(forbiddenGw.status).toBe(403);
+
+      const invalidFee = await request(app)
+        .post('/api/v1/platform-admin/finance/accounting/gateway-settlements')
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .send({ settlementId: 'gw-err', grossAmount: 100000, gatewayFeeAmount: 200000 });
+      expect(invalidFee.status).toBe(400);
+
+      const gwRes = await request(app)
+        .post('/api/v1/platform-admin/finance/accounting/gateway-settlements')
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .send({
+          settlementId: 'gw-2026-12-05',
+          grossAmount: 900000,
+          gatewayFeeAmount: 5000,
+          bankReference: 'SHAPARAK-001',
+          settledAt: '2026-12-05T10:00:00.000Z',
+        });
+      expect(gwRes.status).toBe(201);
+      expect(gwRes.body.data.netBankAmount).toBe(895000);
+
+      prismaAny.settlementBatch.findUnique.mockResolvedValueOnce({
+        id: 'batch-1',
+        batchCode: 'SB-ALPHA-1',
+        gamingCenterId: 'gc-alpha',
+        periodStart: new Date('2026-12-01T00:00:00.000Z'),
+        periodEnd: new Date('2026-12-31T23:59:59.000Z'),
+        status: SettlementBatchStatus.DRAFT,
+        grossSalesTotal: BigInt(1000000),
+        commissionTotal: BigInt(100000),
+        netPayableTotal: BigInt(900000),
+        receivableOffset: BigInt(700000),
+        finalPayoutAmount: BigInt(200000),
+        paidAmount: BigInt(0),
+        currency: 'IRR',
+        approvedAt: null,
+        paidAt: null,
+        notes: null,
+        items: [],
+      });
+      prismaAny.gamingCenter.findUnique.mockResolvedValueOnce({
+        id: 'gc-alpha',
+        walletBalance: 900000,
+        reservedBalance: 0,
+      });
+      prismaAny.gamingCenterReceivable.findMany.mockResolvedValueOnce([
+        {
+          id: 'rec-1',
+          gamingCenterId: 'gc-alpha',
+          originalAmount: BigInt(700000),
+          settledAmount: BigInt(0),
+          remainingAmount: BigInt(700000),
+          status: ReceivableStatus.OPEN,
+          createdAt: new Date('2026-12-05T09:00:00.000Z'),
+        },
+      ]);
+      prismaAny.settlementBatch.update.mockResolvedValueOnce({
+        id: 'batch-1',
+        batchCode: 'SB-ALPHA-1',
+        gamingCenterId: 'gc-alpha',
+        status: SettlementBatchStatus.PAID,
+        grossSalesTotal: BigInt(1000000),
+        commissionTotal: BigInt(100000),
+        netPayableTotal: BigInt(900000),
+        receivableOffset: BigInt(700000),
+        finalPayoutAmount: BigInt(200000),
+        paidAmount: BigInt(200000),
+        currency: 'IRR',
+        items: [],
+        payouts: [
+          {
+            id: 'payout-1',
+            amount: BigInt(200000),
+            bankTransferFee: BigInt(0),
+            bankReference: 'BANK-PAY-200K',
+            status: 'PAID',
+          },
+        ],
+      });
+
+      const finalizeRes = await request(app)
+        .post('/api/v1/platform-admin/finance/settlements/batches/batch-1/finalize')
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .send({ payNow: true, bankReference: 'BANK-PAY-200K' });
+      expect(finalizeRes.status).toBe(200);
+      expect(finalizeRes.body.data.status).toBe(SettlementBatchStatus.PAID);
+      expect(finalizeRes.body.data.receivableOffset).toBe(700000);
+      expect(finalizeRes.body.data.finalPayoutAmount).toBe(200000);
+      expect(finalizeRes.body.data.paidAmount).toBe(200000);
     });
   });
 });

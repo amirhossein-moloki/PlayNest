@@ -80,13 +80,11 @@ export const OtpService = {
       },
     });
 
-    if (!isSkipOtp()) {
-      await queueSms({
-        mobile: normalizedPhone,
-        templateId: getOtpTemplateId(),
-        parameters: [{ name: 'CODE', value: code }],
-      });
-    }
+    await queueSms({
+      mobile: normalizedPhone,
+      templateId: getOtpTemplateId(),
+      parameters: [{ name: 'CODE', value: code }],
+    });
 
     logger.info({ phone: normalizedPhone, otpId: otp.id }, 'OTP requested successfully');
     return {

@@ -276,6 +276,25 @@ export const PlatformFinanceController = {
     res.created(batch);
   },
 
+  async finalizeSettlementBatch(req: AppRequest, res: Response) {
+    const adminId = getAdminId(req);
+    const batch = await financeLedgerReportsService.finalizeSettlementBatch(
+      req.params.id,
+      req.body,
+      adminId
+    );
+    await recordFinanceAuditLog(req, 'FINANCE_SETTLEMENT_BATCH_FINALIZED', 'SettlementBatch', batch.id, {
+      gamingCenterId: batch.gamingCenterId,
+      newData: {
+        status: batch.status,
+        receivableOffset: batch.receivableOffset,
+        finalPayoutAmount: batch.finalPayoutAmount,
+        paidAmount: batch.paidAmount,
+      },
+    });
+    res.ok(batch);
+  },
+
   async listTransactions(req: AppRequest, res: Response) {
     const q = req.query as Record<string, any>;
     const report = await financeLedgerReportsService.listTransactionsReport({
@@ -678,6 +697,27 @@ export const PlatformFinanceController = {
       newData: { status: period.status },
     });
     res.ok(period);
+  },
+
+  async recordGatewaySettlement(req: AppRequest, res: Response) {
+    const adminId = getAdminId(req);
+    const settlement = await financeLedgerReportsService.recordGatewaySettlement(req.body, adminId);
+    await recordFinanceAuditLog(
+      req,
+      'FINANCE_GATEWAY_SETTLEMENT_RECORDED',
+      'JournalEntry',
+      settlement.journalEntry?.id || settlement.settlementId,
+      {
+        gamingCenterId: req.body.gamingCenterId ?? null,
+        newData: {
+          settlementId: settlement.settlementId,
+          grossAmount: settlement.grossAmount,
+          gatewayFeeAmount: settlement.gatewayFeeAmount,
+          netBankAmount: settlement.netBankAmount,
+        },
+      }
+    );
+    res.created(settlement);
   },
 
   async runReconciliation(req: AppRequest, res: Response) {

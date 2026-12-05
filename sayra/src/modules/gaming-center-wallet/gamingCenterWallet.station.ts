@@ -362,9 +362,35 @@ export const gamingCenterWalletStation = {
       const currentReserved = gc.reservedBalance ?? 0;
       const availableBalance = (gc.walletBalance ?? 0) - currentReserved;
 
-      if (amount > availableBalance) {
+      let openReceivablesTotal = 0;
+      if (
+        typeof (tx as { gamingCenterReceivable?: { findMany?: unknown } })?.gamingCenterReceivable
+          ?.findMany === 'function'
+      ) {
+        const openReceivables = await tx.gamingCenterReceivable.findMany({
+          where: {
+            gamingCenterId,
+            status: { in: [ReceivableStatus.OPEN, ReceivableStatus.PARTIALLY_SETTLED] },
+          },
+          select: { remainingAmount: true },
+        });
+        if (Array.isArray(openReceivables)) {
+          openReceivablesTotal = openReceivables.reduce(
+            (sum, item) => sum + Math.max(0, Number(item.remainingAmount ?? 0)),
+            0
+          );
+        }
+      }
+
+      const withdrawableBalance = Math.max(0, availableBalance - openReceivablesTotal);
+
+      if (amount > withdrawableBalance) {
+        const detail =
+          openReceivablesTotal > 0
+            ? ` (Wallet Available: ${availableBalance}, Open Receivables Held: ${openReceivablesTotal})`
+            : '';
         throw new AppError(
-          `Insufficient available balance. Requested: ${amount}, Available: ${availableBalance}`,
+          `Insufficient available balance. Requested: ${amount}, Available: ${withdrawableBalance}${detail}`,
           httpStatus.BAD_REQUEST
         );
       }

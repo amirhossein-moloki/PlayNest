@@ -19,12 +19,14 @@ import {
   customerFinanceDetailSchema,
   customersFinanceQuerySchema,
   exportIdParamSchema,
+  finalizeSettlementBatchSchema,
   gamingCenterFinanceDetailSchema,
   gamingCentersFinanceQuerySchema,
   issueCreditNoteSchema,
   issueInvoiceSchema,
   monthlyYearlyReportQuerySchema,
   overviewQuerySchema,
+  recordGatewaySettlementSchema,
   refundsReportQuerySchema,
   resolveNoShowSchema,
   reverseJournalEntrySchema,
@@ -100,6 +102,13 @@ router.post(
   requireFinancePermission('FINANCE_MUTATE'),
   validate(createSettlementBatchSchema),
   asyncHandler(PlatformFinanceController.createSettlementBatch)
+);
+
+router.post(
+  '/settlements/batches/:id/finalize',
+  requireFinancePermission('FINANCE_MUTATE'),
+  validate(finalizeSettlementBatchSchema),
+  asyncHandler(PlatformFinanceController.finalizeSettlementBatch)
 );
 
 router.get(
@@ -252,6 +261,13 @@ router.post(
   requireFinancePermission('FINANCE_MUTATE'),
   validate(closeAccountingPeriodSchema),
   asyncHandler(PlatformFinanceController.closeAccountingPeriod)
+);
+
+router.post(
+  '/accounting/gateway-settlements',
+  requireFinancePermission('FINANCE_MUTATE'),
+  validate(recordGatewaySettlementSchema),
+  asyncHandler(PlatformFinanceController.recordGatewaySettlement)
 );
 
 router.post(

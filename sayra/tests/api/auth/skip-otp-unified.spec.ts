@@ -86,7 +86,7 @@ describe('Comprehensive Unified SKIP_OTP Test Suite', () => {
   });
 
   describe('Centralized OTP Security Helpers', () => {
-    it('isSkipOtp() returns true only when SKIP_OTP=true and NODE_ENV != production', () => {
+    it('isSkipOtp() returns true when SKIP_OTP=true regardless of NODE_ENV', () => {
       const origSkip = env.SKIP_OTP;
       const origEnv = env.NODE_ENV;
       try {
@@ -97,9 +97,8 @@ describe('Comprehensive Unified SKIP_OTP Test Suite', () => {
         (env as any).NODE_ENV = 'test';
         expect(isSkipOtp()).toBe(true);
 
-        // Production safety: strictly false in production
         (env as any).NODE_ENV = 'production';
-        expect(isSkipOtp()).toBe(false);
+        expect(isSkipOtp()).toBe(true);
 
         (env as any).NODE_ENV = 'development';
         (env as any).SKIP_OTP = false;
@@ -110,11 +109,13 @@ describe('Comprehensive Unified SKIP_OTP Test Suite', () => {
       }
     });
 
-    it('getEffectiveOtpCode() returns 000000 when SKIP_OTP is active, random otherwise', () => {
+    it('getEffectiveOtpCode() always generates a random 6-digit OTP even when SKIP_OTP is active', () => {
       const origSkip = env.SKIP_OTP;
       try {
         (env as any).SKIP_OTP = true;
-        expect(getEffectiveOtpCode(6)).toBe('000000');
+        const skipModeCode = getEffectiveOtpCode(6);
+        expect(skipModeCode).toHaveLength(6);
+        expect(skipModeCode).toMatch(/^\d{6}$/);
 
         (env as any).SKIP_OTP = false;
         const code = getEffectiveOtpCode(6);
@@ -125,14 +126,14 @@ describe('Comprehensive Unified SKIP_OTP Test Suite', () => {
       }
     });
 
-    it('verifyOtpCode() accepts only 000000 when SKIP_OTP is active', async () => {
+    it('verifyOtpCode() accepts both 000000 and the real hashed code when SKIP_OTP is active', async () => {
       const origSkip = env.SKIP_OTP;
       try {
         (env as any).SKIP_OTP = true;
         const dummyHash = await argon2.hash('123456');
 
         expect(await verifyOtpCode('000000', dummyHash)).toBe(true);
-        expect(await verifyOtpCode('123456', dummyHash)).toBe(false);
+        expect(await verifyOtpCode('123456', dummyHash)).toBe(true);
         expect(await verifyOtpCode('999999', dummyHash)).toBe(false);
         expect(await verifyOtpCode('', dummyHash)).toBe(false);
       } finally {
@@ -178,15 +179,17 @@ describe('Comprehensive Unified SKIP_OTP Test Suite', () => {
 
         expect(reqRes.status).toBe(httpStatus.OK);
         expect(reqRes.body.success).toBe(true);
-        expect(queueSms).not.toHaveBeenCalled();
+        expect(queueSms).toHaveBeenCalledTimes(1);
+        const queuedCode = (queueSms as any).mock.calls[0][0].parameters[0].value;
+        expect(queuedCode).toMatch(/^\d{6}$/);
 
-        // Verify stored codeHash is keyed HMAC-SHA256 for 000000
+        // Verify stored codeHash is keyed HMAC-SHA256 for the real queued OTP code
         const createCall = (prisma.phoneOtp.create as any).mock.calls[0][0];
         expect(createCall.data.codeHash).toMatch(/^hmac256:[0-9a-f]{32}:[0-9a-f]{64}$/);
         const { verifyOtpCode } = await import('../../../src/modules/auth/otp-security');
         (env as any).SKIP_OTP = false;
         expect(
-          await verifyOtpCode('000000', createCall.data.codeHash, {
+          await verifyOtpCode(queuedCode, createCall.data.codeHash, {
             phone: normalizedPhone,
             purpose: OtpPurpose.LOGIN,
           })

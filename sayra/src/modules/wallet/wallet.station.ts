@@ -15,6 +15,7 @@ import { commissionsStation } from '../commissions/commissions.station';
 import { resolveReservationPayableAmount } from '../payments/payment-calculation';
 import { LedgerRepo } from '../payments/ledger.repo';
 import { accountingService } from '../accounting/accounting.service';
+import { resolveReservationSettlementReversalContext } from '../accounting/refund-settlement-context.util';
 
 export const walletService = {
   async credit(
@@ -171,6 +172,24 @@ export const walletService = {
         // Mark successful payments as REFUNDED (sets refundedAmount & refundedAt)
         await WalletRepo.updatePaymentsStatus(reservationId, PaymentStatus.PAID, PaymentStatus.REFUNDED, t);
 
+        // Reverse any calculated commission & center settlement BEFORE posting accounting entry
+        let earningRevComm = 0;
+        if (typeof commissionsStation?.reverseCommissionForReservation === 'function') {
+          const rev = await commissionsStation.reverseCommissionForReservation(
+            reservationId,
+            { reason: 'Reservation refunded to customer wallet' },
+            t
+          );
+          earningRevComm = (rev as { commissionAmount?: number } | null)?.commissionAmount ?? 0;
+        }
+
+        const reversalCtx = await resolveReservationSettlementReversalContext(t, reservationId);
+        const wasSettledToCenter = reversalCtx.wasSettledToCenter || earningRevComm > 0;
+        const reversedCommissionAmount =
+          reversalCtx.reversedCommissionAmount !== undefined
+            ? reversalCtx.reversedCommissionAmount
+            : earningRevComm;
+
         // Record an auditable Refund row when the transaction client supports Refund
         if (
           primaryPaidPayment &&
@@ -183,7 +202,12 @@ export const walletService = {
                 idempotencyKey: `wallet-refund:${reservationId}`,
               },
             },
-            update: {},
+            update: {
+              ...(reversedCommissionAmount > 0 ? { reversedCommissionAmount } : {}),
+              ...(reversalCtx.shortfallReceivableId
+                ? { shortfallReceivableId: reversalCtx.shortfallReceivableId }
+                : {}),
+            },
             create: {
               gamingCenterId: primaryPaidPayment.gamingCenterId,
               paymentId: primaryPaidPayment.id,
@@ -199,6 +223,10 @@ export const walletService = {
               idempotencyKey: `wallet-refund:${reservationId}`,
               processedAt: new Date(),
               refundedAt: new Date(),
+              ...(reversedCommissionAmount > 0 ? { reversedCommissionAmount } : {}),
+              ...(reversalCtx.shortfallReceivableId
+                ? { shortfallReceivableId: reversalCtx.shortfallReceivableId }
+                : {}),
             },
           });
 
@@ -213,28 +241,27 @@ export const walletService = {
             });
           }
 
-          await accountingService.postRefund(
-            {
-              refundId: refundRecord.id,
-              gamingCenterId: primaryPaidPayment.gamingCenterId,
-              customerAccountId: reservation.customerAccountId,
-              amount: refundAmount,
-              toCustomerWallet: true,
-              wasSettledToCenter: false,
-              currency,
-              processedAt: new Date(),
-            },
-            t
-          );
-        }
-
-        // Reverse any calculated commission for this refunded reservation
-        if (typeof commissionsStation?.reverseCommissionForReservation === 'function') {
-          await commissionsStation.reverseCommissionForReservation(
-            reservationId,
-            { reason: 'Reservation refunded to customer wallet' },
-            t
-          );
+          if (typeof accountingService?.postRefund === 'function') {
+            await accountingService.postRefund(
+              {
+                refundId: refundRecord.id,
+                gamingCenterId: primaryPaidPayment.gamingCenterId,
+                customerAccountId: reservation.customerAccountId,
+                amount: refundAmount,
+                toCustomerWallet: true,
+                refundMethod: RefundMethod.WALLET,
+                wasSettledToCenter,
+                reversedCommissionAmount,
+                ...(reversalCtx.reversedCenterNetAmount !== undefined
+                  ? { reversedCenterNetAmount: reversalCtx.reversedCenterNetAmount }
+                  : {}),
+                reversedPlatformSubsidyAmount: reversalCtx.reversedPlatformSubsidyAmount,
+                currency,
+                processedAt: new Date(),
+              },
+              t
+            );
+          }
         }
 
         logger.info({

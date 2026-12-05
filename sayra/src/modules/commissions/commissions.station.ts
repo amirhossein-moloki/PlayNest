@@ -318,6 +318,23 @@ export const commissionsStation = {
           });
         }
 
+        if (typeof accountingService?.postReservationCompletionSettlement === 'function') {
+          await accountingService.postReservationCompletionSettlement(
+            {
+              reservationId: reservation.id,
+              gamingCenterId: reservation.gamingCenterId,
+              customerAccountId: reservation.customerAccountId,
+              customerPayableAmount: resolvedCustomerPayable,
+              platformSubsidyAmount,
+              commissionAmount: effectiveCommission,
+              merchantNetPayout: netCredit,
+              currency: settledEarning.currency || currency,
+              completedAt: reservation.completedAt ?? new Date(),
+            },
+            tx
+          );
+        }
+
         return settledEarning;
       }
 

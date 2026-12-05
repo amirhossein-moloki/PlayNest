@@ -10,8 +10,10 @@ All base sums operate in `IRR` and convert cleanly when `currency=IRT` (`Math.ro
 | `walletPaidTotal` | `SUM(Payment.walletAmount)` where `walletAmount > 0` | `Payment.walletAmount` | `PAID`, `REFUNDED` | `Payment.paidAt` | `CASH` |
 | `hybridPaidTotal` | `SUM(Payment.amount)` where `walletAmount > 0 AND walletAmount < amount` | `Payment.amount` | `PAID`, `REFUNDED` | `Payment.paidAt` | `CASH` |
 | `inPersonSalesTotal` | `SUM(Payment.amount)` where `provider = MANUAL` and `method IN (CASH, CARD, POS, CARD_TO_CARD, MANUAL, GIFT_CARD, MEMBERSHIP)` | `Payment.amount` | `PAID` | `Payment.paidAt` | `CASH` |
-| `grossServiceSales` | `SUM(COALESCE(Reservation.originalAmount, Reservation.totalPrice + Reservation.discountAmount))` | `Reservation` | `COMPLETED` | `Reservation.completedAt` | `ACCRUAL` |
-| `netServiceSales` | `SUM(Reservation.customerPayableAmount)` | `Reservation.customerPayableAmount` | `COMPLETED` | `Reservation.completedAt` | `ACCRUAL` |
+| `platformCashInflowTotal` | `walletChargesTotal + gatewayPaidTotal` (actual PSP cash deposited into platform accounts; excludes internal wallet spend) | `WalletCharge`, `Payment` | `PAID`, `REFUNDED` | `paidAt` | `CASH` |
+| `netCustomerPaidAfterRefundsTotal` | `MAX(0, customerPaidTotal - refundSuccessfulTotal)` | `Payment`, `Refund` | `PAID`, `REFUNDED`, `SUCCESSFUL` | `paidAt / refundedAt` | `CASH` |
+| `grossServiceSales` | `SUM(CASE WHEN originalAmount > 0 THEN originalAmount ELSE totalPrice + discountAmount END)` evaluated row-by-row | `Reservation` | `COMPLETED (paymentState != REFUNDED)` | `Reservation.completedAt` | `ACCRUAL` |
+| `netServiceSales` | `SUM(resolveReservationPayableAmount(Reservation))` excluding refunded bookings | `Reservation` | `COMPLETED (paymentState != REFUNDED)` | `Reservation.completedAt` | `ACCRUAL` |
 | `refundSuccessfulTotal` | `SUM(Refund.amount)` (`SUCCESSFUL`) + legacy `WalletTransaction(REFUND)` without a `Refund` row (deduplicated) | `Refund.amount` + `WalletTransaction` | `SUCCESSFUL` | `Refund.refundedAt / processedAt` | `CASH` |
 | `refundPendingTotal` | `SUM(Refund.amount)` | `Refund.amount` | `PENDING` | `Refund.createdAt` | `LIABILITY_SNAPSHOT` |
 | `refundFailedTotal` | `SUM(Refund.amount)` | `Refund.amount` | `FAILED`, `AMBIGUOUS` | `Refund.createdAt` | `OPERATIONAL` |

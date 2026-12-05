@@ -6019,6 +6019,10 @@ components:
           type: integer
         walletChargesTotal:
           type: integer
+        platformCashInflowTotal:
+          type: integer
+        netCustomerPaidAfterRefundsTotal:
+          type: integer
         grossServiceSales:
           type: integer
         netServiceSales:
@@ -6375,6 +6379,52 @@ components:
           type: string
           format: date-time
         notes:
+          type: string
+    SettlementBatchFinalizeRequest:
+      type: object
+      properties:
+        payNow:
+          type: boolean
+          default: false
+        bankReference:
+          type: string
+          minLength: 2
+          maxLength: 120
+        destinationIbanMasked:
+          type: string
+          maxLength: 64
+        notes:
+          type: string
+          maxLength: 500
+    GatewaySettlementCreateRequest:
+      type: object
+      required:
+      - settlementId
+      - grossAmount
+      properties:
+        settlementId:
+          type: string
+          minLength: 3
+          maxLength: 120
+        grossAmount:
+          type: integer
+          minimum: 1
+        gatewayFeeAmount:
+          type: integer
+          minimum: 0
+          default: 0
+        bankReference:
+          type: string
+          minLength: 2
+          maxLength: 120
+        settledAt:
+          type: string
+          format: date-time
+        currency:
+          type: string
+          enum: [IRR, IRT]
+          default: IRR
+        gamingCenterId:
           type: string
     ReconciliationRunRequest:
       type: object
@@ -25534,6 +25584,44 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
+  /platform-admin/finance/settlements/batches/{id}/finalize:
+    post:
+      operationId: finalizePlatformFinanceSettlementBatch
+      summary: Finalize a settlement batch with FIFO receivable offset and optional bank payout
+      description: Also accessible via /api/platform-admin/finance/settlements/batches/{id}/finalize.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettlementBatchFinalizeRequest'
+      responses:
+        '200':
+          description: Settlement batch finalized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
   /platform-admin/finance/settlements/{id}:
     get:
       operationId: getPlatformFinanceSettlementDetail
@@ -26350,6 +26438,34 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
+  /platform-admin/finance/accounting/gateway-settlements:
+    post:
+      operationId: recordPlatformFinanceGatewaySettlement
+      summary: Record PSP gateway clearing settlement to platform bank account
+      description: Also accessible via /api/platform-admin/finance/accounting/gateway-settlements.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GatewaySettlementCreateRequest'
+      responses:
+        '201':
+          description: Gateway settlement journal entry recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
   /platform-admin/finance/reconciliation/run:
     post:
       operationId: runPlatformFinanceReconciliation

@@ -653,9 +653,11 @@ export const accountingService = {
       customerAccountId?: string | null;
       amount: number;
       toCustomerWallet: boolean;
+      refundMethod?: 'WALLET' | 'BANK_TRANSFER' | 'GATEWAY' | string;
       wasSettledToCenter?: boolean;
       reversedCommissionAmount?: number;
       reversedCenterNetAmount?: number;
+      reversedPlatformSubsidyAmount?: number;
       currency?: string;
       processedAt?: Date;
     },
@@ -663,14 +665,42 @@ export const accountingService = {
   ) {
     const amount = Math.max(0, Math.round(params.amount));
     if (amount <= 0) return null;
-    const creditAccount = params.toCustomerWallet
-      ? ACCOUNT_CODES.CUSTOMER_WALLET_LIABILITY
-      : ACCOUNT_CODES.GATEWAY_CLEARING;
+
+    const method = params.refundMethod
+      ? String(params.refundMethod).toUpperCase()
+      : params.toCustomerWallet
+        ? 'WALLET'
+        : 'GATEWAY';
+
+    const creditAccount =
+      params.toCustomerWallet || method === 'WALLET'
+        ? ACCOUNT_CODES.CUSTOMER_WALLET_LIABILITY
+        : method === 'BANK_TRANSFER'
+          ? ACCOUNT_CODES.BANK
+          : ACCOUNT_CODES.GATEWAY_CLEARING;
 
     const lines: PostJournalLineInput[] = [];
     if (params.wasSettledToCenter) {
       const revComm = Math.max(0, Math.round(params.reversedCommissionAmount || 0));
-      const revCenter = Math.max(0, amount - revComm);
+      let revSubsidy = Math.max(0, Math.round(params.reversedPlatformSubsidyAmount || 0));
+      let revCenter: number;
+
+      if (params.reversedCenterNetAmount !== undefined) {
+        revCenter = Math.max(0, Math.round(params.reversedCenterNetAmount));
+        if (
+          params.reversedPlatformSubsidyAmount === undefined &&
+          revCenter + revComm > amount
+        ) {
+          revSubsidy = revCenter + revComm - amount;
+        }
+      } else {
+        revCenter = Math.max(0, amount + revSubsidy - revComm);
+      }
+
+      if (revCenter + revComm !== amount + revSubsidy) {
+        revCenter = Math.max(0, amount + revSubsidy - revComm);
+      }
+
       if (revCenter > 0) {
         lines.push({
           accountCode: ACCOUNT_CODES.GAMING_CENTER_PAYABLE,
@@ -683,6 +713,14 @@ export const accountingService = {
         lines.push({
           accountCode: ACCOUNT_CODES.COMMISSION_REVENUE,
           debit: revComm,
+          gamingCenterId: params.gamingCenterId,
+          currency: params.currency || 'IRR',
+        });
+      }
+      if (revSubsidy > 0) {
+        lines.push({
+          accountCode: ACCOUNT_CODES.PLATFORM_SUBSIDY_EXPENSE,
+          credit: revSubsidy,
           gamingCenterId: params.gamingCenterId,
           currency: params.currency || 'IRR',
         });
@@ -705,13 +743,20 @@ export const accountingService = {
       currency: params.currency || 'IRR',
     });
 
+    const methodLabel =
+      creditAccount === ACCOUNT_CODES.CUSTOMER_WALLET_LIABILITY
+        ? 'Wallet'
+        : creditAccount === ACCOUNT_CODES.BANK
+          ? 'Bank'
+          : 'Gateway';
+
     return this.postJournalEntry(
       {
         entryDate: params.processedAt ?? new Date(),
         sourceType: 'REFUND',
         sourceId: params.refundId,
         idempotencyKey: `je:refund:${params.refundId}`,
-        description: `Refund ${params.refundId} processed (${params.toCustomerWallet ? 'Wallet' : 'Bank/Gateway'})`,
+        description: `Refund ${params.refundId} processed (${methodLabel})`,
         gamingCenterId: params.gamingCenterId,
         customerAccountId: params.customerAccountId ?? null,
         lines,
@@ -874,6 +919,126 @@ export const accountingService = {
             accountCode: ACCOUNT_CODES.BANK,
             credit: params.amount,
             currency: params.currency || 'IRR',
+          },
+        ],
+      },
+      tx
+    );
+  },
+
+  async postGatewaySettlementToBank(
+    params: {
+      settlementId: string;
+      grossAmount: number;
+      gatewayFeeAmount?: number;
+      bankReference?: string | null;
+      settledAt?: Date;
+      currency?: string;
+      createdByAdminId?: string | null;
+      gamingCenterId?: string | null;
+    },
+    tx?: Prisma.TransactionClient
+  ) {
+    const gross = Math.max(0, Math.round(params.grossAmount));
+    const fee = Math.max(0, Math.round(params.gatewayFeeAmount || 0));
+    if (gross <= 0) return null;
+    if (fee > gross) {
+      throw new AppError(
+        `Gateway fee (${fee}) cannot exceed gross settlement amount (${gross})`,
+        httpStatus.BAD_REQUEST
+      );
+    }
+
+    const netToBank = gross - fee;
+    const currency = params.currency || 'IRR';
+    const lines: PostJournalLineInput[] = [];
+
+    if (netToBank > 0) {
+      lines.push({
+        accountCode: ACCOUNT_CODES.BANK,
+        debit: netToBank,
+        gamingCenterId: params.gamingCenterId ?? null,
+        currency,
+      });
+    }
+    if (fee > 0) {
+      lines.push({
+        accountCode: ACCOUNT_CODES.GATEWAY_FEE_EXPENSE,
+        debit: fee,
+        gamingCenterId: params.gamingCenterId ?? null,
+        currency,
+      });
+    }
+    lines.push({
+      accountCode: ACCOUNT_CODES.GATEWAY_CLEARING,
+      credit: gross,
+      gamingCenterId: params.gamingCenterId ?? null,
+      currency,
+    });
+
+    return this.postJournalEntry(
+      {
+        entryDate: params.settledAt ?? new Date(),
+        sourceType: 'GATEWAY_SETTLEMENT',
+        sourceId: params.settlementId,
+        idempotencyKey: `je:gw_settlement:${params.settlementId}`,
+        description: `Gateway clearing settled to bank${params.bankReference ? ` (${params.bankReference})` : ''}`,
+        gamingCenterId: params.gamingCenterId ?? null,
+        createdByAdminId: params.createdByAdminId ?? null,
+        metadata: {
+          grossAmount: gross,
+          gatewayFeeAmount: fee,
+          netBankAmount: netToBank,
+          bankReference: params.bankReference ?? null,
+        },
+        lines,
+      },
+      tx
+    );
+  },
+
+  async postReceivableOffset(
+    params: {
+      offsetId: string;
+      gamingCenterId: string;
+      receivableId: string;
+      settlementBatchId?: string | null;
+      amount: number;
+      currency?: string;
+      offsetAt?: Date;
+      createdByAdminId?: string | null;
+    },
+    tx?: Prisma.TransactionClient
+  ) {
+    const amount = Math.max(0, Math.round(params.amount));
+    if (amount <= 0) return null;
+    const currency = params.currency || 'IRR';
+
+    return this.postJournalEntry(
+      {
+        entryDate: params.offsetAt ?? new Date(),
+        sourceType: 'RECEIVABLE_OFFSET',
+        sourceId: params.offsetId,
+        idempotencyKey: `je:receivable_offset:${params.offsetId}`,
+        description: `Offset gaming center receivable ${params.receivableId} against payable`,
+        gamingCenterId: params.gamingCenterId,
+        createdByAdminId: params.createdByAdminId ?? null,
+        metadata: {
+          receivableId: params.receivableId,
+          settlementBatchId: params.settlementBatchId ?? null,
+        },
+        lines: [
+          {
+            accountCode: ACCOUNT_CODES.GAMING_CENTER_PAYABLE,
+            debit: amount,
+            gamingCenterId: params.gamingCenterId,
+            currency,
+          },
+          {
+            accountCode: ACCOUNT_CODES.GAMING_CENTER_RECEIVABLE,
+            credit: amount,
+            gamingCenterId: params.gamingCenterId,
+            currency,
           },
         ],
       },
