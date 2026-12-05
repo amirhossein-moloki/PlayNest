@@ -50,6 +50,7 @@
     "jalaali-js": "^2.0.1",
     "jsonwebtoken": "^9.0.2",
     "maxmind": "^5.1.1",
+    "melipayamak": "^2.0.2",
     "multer": "^2.0.2",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",

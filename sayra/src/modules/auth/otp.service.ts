@@ -1,7 +1,7 @@
 import { OtpPurpose, PhoneOtp, SessionActorType } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { env } from '../../config/env';
-import { queueSms } from '../../jobs/producers/sms.producer';
+import { SmsStation } from '../notifications/sms.station';
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
 import {
@@ -80,11 +80,16 @@ export const OtpService = {
       },
     });
 
-    await queueSms({
-      mobile: normalizedPhone,
-      templateId: getOtpTemplateId(),
-      parameters: [{ name: 'CODE', value: code }],
-    });
+    // Ensure template ID is configured before dispatching
+    getOtpTemplateId();
+
+    try {
+      await SmsStation.sendOtp(normalizedPhone, code);
+    } catch (error) {
+      await prisma.phoneOtp.delete({ where: { id: otp.id } }).catch(() => {});
+      const message = error instanceof Error ? error.message : 'Failed to send OTP SMS';
+      throw new AppError(message, httpStatus.BAD_GATEWAY, { code: 'SMS_DISPATCH_FAILED' });
+    }
 
     logger.info({ phone: normalizedPhone, otpId: otp.id }, 'OTP requested successfully');
     return {

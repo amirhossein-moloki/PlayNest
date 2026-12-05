@@ -1,3 +1,4 @@
+import MelipayamakApi from 'melipayamak';
 import { env } from '../../config/env';
 import logger from '../../config/logger';
 
@@ -18,8 +19,6 @@ export interface MelipayamakSendResult {
   mocked?: boolean;
 }
 
-const MELIPAYAMAK_REST_BASE = 'https://rest.payamak-panel.com/api/SendSMS';
-
 // 1. Centralized connection and credentials
 const username = env.MELIPAYAMAK_USERNAME;
 const password = env.MELIPAYAMAK_PASSWORD;
@@ -33,37 +32,70 @@ if (!isConfigured) {
   logger.warn('Melipayamak credentials are not fully configured. SMS will operate in MOCK mode.');
 }
 
-async function postMelipayamakRest(
-  method: 'BaseServiceNumber' | 'SendSMS',
-  params: Record<string, string | number | boolean>
-): Promise<unknown> {
-  const form = new URLSearchParams();
-  form.set('username', username || '');
-  form.set('password', password || '');
-  for (const [key, value] of Object.entries(params)) {
-    form.set(key, String(value));
+const getSmsClient = () => new MelipayamakApi(username || '', password || '').sms('rest', 'async');
+
+const normalizeIranMobile = (phone: string): string => {
+  const cleaned = phone.trim().replace(/[\s-]/g, '');
+  if (cleaned.startsWith('+98')) return `0${cleaned.slice(3)}`;
+  if (cleaned.startsWith('98') && cleaned.length === 12) return `0${cleaned.slice(2)}`;
+  return cleaned;
+};
+
+const assertMelipayamakSuccess = (method: string, parsed: unknown): void => {
+  if (parsed === undefined || parsed === null || parsed === '') {
+    throw new Error(`Melipayamak returned an empty response (${method})`);
   }
 
-  const response = await fetch(`${MELIPAYAMAK_REST_BASE}/${method}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-    },
-    body: form.toString(),
+  if (typeof parsed === 'object') {
+    const resObj = parsed as Record<string, unknown>;
+    const retStatus = resObj.RetStatus;
+    const value = resObj.Value;
+    const strRetStatus = resObj.StrRetStatus;
+
+    logger.info({
+      msg: 'Melipayamak API response received',
+      method,
+      retStatus,
+      value,
+      strRetStatus,
+      rawResponse: parsed,
+    });
+
+    if (retStatus !== undefined && Number(retStatus) !== 1) {
+      throw new Error(
+        `Melipayamak API error (${method}): ${String(strRetStatus || 'Failed')} (RetStatus=${String(retStatus)}, Value=${String(value ?? '')})`
+      );
+    }
+    if (value !== undefined && Number.isFinite(Number(value)) && Number(value) <= 0) {
+      throw new Error(
+        `Melipayamak API error (${method}): ${String(strRetStatus || 'Invalid Value')} (RetStatus=${String(retStatus ?? '')}, Value=${String(value)})`
+      );
+    }
+    return;
+  }
+
+  logger.info({
+    msg: 'Melipayamak API response received',
+    method,
+    rawResponse: parsed,
   });
 
-  const rawText = await response.text();
-  if (!response.ok) {
-    throw new Error(`Melipayamak HTTP ${response.status}`);
+  if (
+    (typeof parsed === 'string' || typeof parsed === 'number') &&
+    Number.isFinite(Number(parsed)) &&
+    Number(parsed) <= 0
+  ) {
+    throw new Error(`Melipayamak API error (${method}): Value=${String(parsed)}`);
   }
-  if (!rawText) {
-    return {};
-  }
-  try {
-    return JSON.parse(rawText);
-  } catch {
-    return rawText;
-  }
+};
+
+async function callMelipayamak(
+  method: 'BaseServiceNumber' | 'SendSMS',
+  operation: () => Promise<unknown>
+): Promise<unknown> {
+  const response = await MelipayamakStation.executeWithTimeout(operation);
+  assertMelipayamakSuccess(method, response);
+  return response;
 }
 
 const parseRecId = (response: unknown): string | undefined => {
@@ -123,12 +155,9 @@ export const MelipayamakStation = {
     }
 
     try {
-      const response = await this.executeWithTimeout(() =>
-        postMelipayamakRest('BaseServiceNumber', {
-          text: String(otpCode),
-          to,
-          bodyId,
-        })
+      const targetPhone = normalizeIranMobile(to);
+      const response = await callMelipayamak('BaseServiceNumber', () =>
+        getSmsClient().sendByBaseNumber(String(otpCode), targetPhone, bodyId)
       );
       const recId = parseRecId(response);
 
@@ -187,12 +216,9 @@ export const MelipayamakStation = {
     }
 
     try {
-      const response = await this.executeWithTimeout(() =>
-        postMelipayamakRest('BaseServiceNumber', {
-          text: patternText,
-          to,
-          bodyId,
-        })
+      const targetPhone = normalizeIranMobile(to);
+      const response = await callMelipayamak('BaseServiceNumber', () =>
+        getSmsClient().sendByBaseNumber(patternText, targetPhone, bodyId)
       );
       const recId = parseRecId(response);
 
@@ -237,13 +263,9 @@ export const MelipayamakStation = {
     }
 
     try {
-      const response = await this.executeWithTimeout(() =>
-        postMelipayamakRest('SendSMS', {
-          to,
-          from,
-          text: messageText,
-          isFlash: false,
-        })
+      const targetPhone = normalizeIranMobile(to);
+      const response = await callMelipayamak('SendSMS', () =>
+        getSmsClient().send(targetPhone, from, messageText, false)
       );
       const recId = parseRecId(response);
 
@@ -288,13 +310,9 @@ export const MelipayamakStation = {
     }
 
     try {
-      const response = await this.executeWithTimeout(() =>
-        postMelipayamakRest('SendSMS', {
-          to,
-          from,
-          text: messageText,
-          isFlash: false,
-        })
+      const targetPhone = normalizeIranMobile(to);
+      const response = await callMelipayamak('SendSMS', () =>
+        getSmsClient().send(targetPhone, from, messageText, false)
       );
       const recId = parseRecId(response);
 

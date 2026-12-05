@@ -1,6 +1,20 @@
-import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+const mockSendByBaseNumber = jest.fn<(...args: any[]) => Promise<any>>();
+const mockSend = jest.fn<(...args: any[]) => Promise<any>>();
+const mockSms = jest.fn<(...args: any[]) => any>(() => ({
+  sendByBaseNumber: mockSendByBaseNumber,
+  send: mockSend,
+}));
+
+jest.mock('melipayamak', () => ({
+  __esModule: true,
+  default: jest.fn().mockImplementation(() => ({
+    sms: mockSms,
+  })),
+}));
 
 jest.mock('../../../../src/config/env', () => ({
   env: {
@@ -13,40 +27,23 @@ jest.mock('../../../../src/config/env', () => ({
   },
 }));
 
+import MelipayamakApi from 'melipayamak';
 import { MelipayamakStation } from '../../../../src/modules/notifications/melipayamak.station';
 
 describe('MelipayamakStation Unit Tests', () => {
-  const originalFetch = global.fetch;
-  let mockFetch: jest.MockedFunction<any>;
-
   beforeEach(() => {
     jest.clearAllMocks();
-    mockFetch = jest.fn() as jest.MockedFunction<any>;
-    global.fetch = mockFetch as any;
-  });
-
-  afterEach(() => {
-    global.fetch = originalFetch;
   });
 
   describe('sendOtpSms', () => {
-    it('dispatches OTP using BaseServiceNumber REST endpoint with bodyId from environment', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ Value: '987654321', RetStatus: 1 }),
-      });
+    it('dispatches OTP using official melipayamak sendByBaseNumber with bodyId from environment', async () => {
+      mockSendByBaseNumber.mockResolvedValueOnce({ Value: '987654321', RetStatus: 1 });
 
       const result = await MelipayamakStation.sendOtpSms('09123456789', '458921');
 
-      expect(mockFetch).toHaveBeenCalledTimes(1);
-      const [url, init] = mockFetch.mock.calls[0];
-      expect(url).toBe('https://rest.payamak-panel.com/api/SendSMS/BaseServiceNumber');
-      expect(init.method).toBe('POST');
-      const bodyParams = new URLSearchParams(init.body);
-      expect(bodyParams.get('text')).toBe('458921');
-      expect(bodyParams.get('to')).toBe('09123456789');
-      expect(bodyParams.get('bodyId')).toBe('11111');
+      expect(MelipayamakApi).toHaveBeenCalledWith('test_user', 'test_password');
+      expect(mockSms).toHaveBeenCalledWith('rest', 'async');
+      expect(mockSendByBaseNumber).toHaveBeenCalledWith('458921', '09123456789', 11111);
       expect(result).toEqual({
         success: true,
         recId: '987654321',
@@ -55,11 +52,7 @@ describe('MelipayamakStation Unit Tests', () => {
     });
 
     it('handles numeric or string responses from melipayamak', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        text: async () => '12345678',
-      });
+      mockSendByBaseNumber.mockResolvedValueOnce('12345678');
 
       const result = await MelipayamakStation.sendOtpSms('09123456789', '123456');
 
@@ -68,21 +61,39 @@ describe('MelipayamakStation Unit Tests', () => {
     });
 
     it('throws error when external API call fails', async () => {
-      mockFetch.mockRejectedValueOnce(new Error('Melipayamak API connection timeout'));
+      mockSendByBaseNumber.mockRejectedValueOnce(new Error('Melipayamak API connection timeout'));
 
       await expect(MelipayamakStation.sendOtpSms('09123456789', '123456')).rejects.toThrow(
         'Melipayamak API connection timeout'
       );
     });
+
+    it('throws error when Melipayamak returns RetStatus != 1 (e.g. InvalidData -110)', async () => {
+      mockSendByBaseNumber.mockResolvedValueOnce({
+        Value: '-110',
+        RetStatus: 35,
+        StrRetStatus: 'InvalidData',
+      });
+
+      await expect(MelipayamakStation.sendOtpSms('+989981385514', '123456')).rejects.toThrow(
+        /InvalidData.*RetStatus=35.*Value=-110/
+      );
+
+      expect(mockSendByBaseNumber).toHaveBeenCalledWith('123456', '09981385514', 11111);
+    });
+
+    it('throws error when Melipayamak returns a non-positive numeric string', async () => {
+      mockSendByBaseNumber.mockResolvedValueOnce('-110');
+
+      await expect(MelipayamakStation.sendOtpSms('09123456789', '123456')).rejects.toThrow(
+        'Value=-110'
+      );
+    });
   });
 
   describe('sendReservationStatusSms', () => {
-    it('dispatches reservation status using BaseServiceNumber with bodyId and formatted params', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ Value: '5551234', RetStatus: 1 }),
-      });
+    it('dispatches reservation status using sendByBaseNumber with bodyId and formatted params', async () => {
+      mockSendByBaseNumber.mockResolvedValueOnce({ Value: '5551234', RetStatus: 1 });
 
       const result = await MelipayamakStation.sendReservationStatusSms('09123456789', {
         customerName: 'علی رضایی',
@@ -93,23 +104,17 @@ describe('MelipayamakStation Unit Tests', () => {
         stationName: 'PS5 VIP 1',
       });
 
-      const [, init] = mockFetch.mock.calls[0];
-      const bodyParams = new URLSearchParams(init.body);
-      expect(bodyParams.get('text')).toBe(
-        'علی رضایی;تأیید شد;گیم سنتر آرنا;1403/01/15;18:00;PS5 VIP 1'
+      expect(mockSendByBaseNumber).toHaveBeenCalledWith(
+        'علی رضایی;تأیید شد;گیم سنتر آرنا;1403/01/15;18:00;PS5 VIP 1',
+        '09123456789',
+        22222
       );
-      expect(bodyParams.get('to')).toBe('09123456789');
-      expect(bodyParams.get('bodyId')).toBe('22222');
       expect(result.success).toBe(true);
       expect(result.recId).toBe('5551234');
     });
 
     it('allows customBodyId override if provided', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ recId: '99999' }),
-      });
+      mockSendByBaseNumber.mockResolvedValueOnce({ recId: '99999' });
 
       const result = await MelipayamakStation.sendReservationStatusSms(
         '09123456789',
@@ -117,38 +122,30 @@ describe('MelipayamakStation Unit Tests', () => {
         33333
       );
 
-      const [, init] = mockFetch.mock.calls[0];
-      const bodyParams = new URLSearchParams(init.body);
-      expect(bodyParams.get('to')).toBe('09123456789');
-      expect(bodyParams.get('bodyId')).toBe('33333');
+      expect(mockSendByBaseNumber).toHaveBeenCalledWith(
+        'سارا;در انتظار تایید;مجموعه بازی',
+        '09123456789',
+        33333
+      );
       expect(result.recId).toBe('99999');
     });
   });
 
   describe('sendTicketReplySms', () => {
-    it('dispatches ticket reply using SendSMS endpoint with MELIPAYAMAK_FROM and defined message template', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ Value: '888777' }),
-      });
+    it('dispatches ticket reply using official melipayamak send with MELIPAYAMAK_FROM', async () => {
+      mockSend.mockResolvedValueOnce({ Value: '888777', RetStatus: 1 });
 
       const ticketCode = 'TICK-9081';
       const result = await MelipayamakStation.sendTicketReplySms('09123456789', ticketCode);
 
       const expectedText = `کاربر گرامی، تیکت شماره ${ticketCode} شما توسط پشتیبانی پاسخ داده شد. برای مشاهده پاسخ به پنل کاربری خود در سایت مراجعه کنید.`;
-      const [url, init] = mockFetch.mock.calls[0];
-      expect(url).toBe('https://rest.payamak-panel.com/api/SendSMS/SendSMS');
-      const bodyParams = new URLSearchParams(init.body);
-      expect(bodyParams.get('to')).toBe('09123456789');
-      expect(bodyParams.get('from')).toBe('50001234');
-      expect(bodyParams.get('text')).toBe(expectedText);
+      expect(mockSend).toHaveBeenCalledWith('09123456789', '50001234', expectedText, false);
       expect(result.success).toBe(true);
       expect(result.recId).toBe('888777');
     });
 
     it('handles failure when sending ticket reply', async () => {
-      mockFetch.mockRejectedValueOnce(new Error('Gateway error'));
+      mockSend.mockRejectedValueOnce(new Error('Gateway error'));
 
       await expect(MelipayamakStation.sendTicketReplySms('09123456789', 'TICK-1')).rejects.toThrow(
         'Gateway error'
