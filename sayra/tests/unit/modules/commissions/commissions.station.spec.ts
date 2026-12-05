@@ -718,11 +718,12 @@ describe('commissionsStation Unit Tests', () => {
       expect(updated?.targetContribution).toBe(false);
       expect(earningMock.updateMany).toHaveBeenCalledWith({
         where: { id: 'e-rev-1', gamingCenterId: 'gc-1' },
-        data: {
+        data: expect.objectContaining({
           status: CommissionStatus.REFUNDED,
           targetContribution: false,
           note: 'Customer canceled',
-        },
+          reversedAt: expect.any(Date),
+        }),
       });
       expect(earningPaymentMock.updateMany).toHaveBeenCalledWith({
         where: { earningId: 'e-rev-1', status: CommissionPaymentStatus.PAID },

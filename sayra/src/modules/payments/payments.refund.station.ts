@@ -1,4 +1,12 @@
-import { RefundStatus, PaymentStatus, ReservationPaymentState, Prisma, NotificationType } from '@prisma/client';
+import {
+  RefundMethod,
+  RefundStatus,
+  PaymentStatus,
+  ReservationPaymentState,
+  Prisma,
+  NotificationType,
+  WalletTransactionType,
+} from '@prisma/client';
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
 import { PaymentsRepo } from './payments.repo';
@@ -8,6 +16,8 @@ import { PaymentProviderFactory } from './providers';
 import { NotificationStation } from '../notifications/notifications.station';
 import { commissionsStation } from '../commissions/commissions.station';
 import { discountsStation } from '../discounts/discounts.station';
+import { accountingService } from '../accounting/accounting.service';
+import { auditService } from '../audit/audit.station';
 
 export interface RequestRefundInput {
   gamingCenterId: string;
@@ -18,6 +28,8 @@ export interface RequestRefundInput {
   idempotencyKey?: string;
   requestedById?: string;
   providerName?: string;
+  refundMethod?: RefundMethod;
+  bankReference?: string;
 }
 
 const requestRefund = async (input: RequestRefundInput) => {
@@ -30,6 +42,8 @@ const requestRefund = async (input: RequestRefundInput) => {
     idempotencyKey,
     requestedById,
     providerName,
+    refundMethod,
+    bankReference,
   } = input;
 
   // 1. Idempotency Check
@@ -42,6 +56,7 @@ const requestRefund = async (input: RequestRefundInput) => {
         amount: existing.amount,
         currency: existing.currency,
         status: existing.status,
+        refundMethod: (existing as { refundMethod?: RefundMethod }).refundMethod || RefundMethod.GATEWAY,
         providerRefundId: existing.providerRefundId,
         failureReason: existing.failureReason,
         processedAt: existing.processedAt,
@@ -58,6 +73,8 @@ const requestRefund = async (input: RequestRefundInput) => {
   if (providerName) {
     PaymentProviderFactory.getProvider(providerName);
   }
+
+  const effectiveMethod = refundMethod ?? RefundMethod.GATEWAY;
 
   // 2. Lock payment row & validate eligibility inside database transaction
   const initialData = await PaymentsRepo.transaction(async (tx) => {
@@ -94,21 +111,42 @@ const requestRefund = async (input: RequestRefundInput) => {
       );
     }
 
+    const paymentCustomerAccountId =
+      (payment as { reservation?: { customerAccountId?: string | null } }).reservation
+        ?.customerAccountId ??
+      (payment as { groupBooking?: { customerAccountId?: string | null } }).groupBooking
+        ?.customerAccountId ??
+      null;
+
     const refund = await RefundsRepo.createRefundRecord(tx, {
       gamingCenter: { connect: { id: gamingCenterId } },
       payment: { connect: { id: paymentId } },
       amount,
       currency: payment.currency,
       status: RefundStatus.PENDING,
+      refundMethod: effectiveMethod,
+      reservationId: payment.reservationId ?? undefined,
+      customerAccountId: paymentCustomerAccountId ?? undefined,
+      destinationType:
+        effectiveMethod === RefundMethod.WALLET
+          ? 'CUSTOMER_WALLET'
+          : effectiveMethod === RefundMethod.BANK_TRANSFER
+            ? 'BANK_IBAN'
+            : 'GATEWAY',
+      destinationReference:
+        effectiveMethod === RefundMethod.WALLET
+          ? paymentCustomerAccountId ?? undefined
+          : bankReference ?? undefined,
+      bankReference: bankReference ?? undefined,
       reason,
       idempotencyKey,
       requestedById,
-    });
+    } as Prisma.RefundCreateInput);
 
-    return { payment, refund };
+    return { payment, refund, paymentCustomerAccountId };
   });
 
-  const { payment, refund } = initialData;
+  const { payment, refund, paymentCustomerAccountId } = initialData;
 
   // Notify managers of refund requested (In-App only)
   NotificationStation.notifyManagers({
@@ -124,10 +162,10 @@ const requestRefund = async (input: RequestRefundInput) => {
     entityId: refund.id,
   }).catch(console.error);
 
-  // 3. Provider execution
+  // 3. Provider execution (or WALLET / BANK_TRANSFER disbursement)
   const provider = PaymentProviderFactory.getProvider(providerName || payment.provider);
 
-  if (!provider.supportsRefunds || !provider.requestRefund) {
+  if (effectiveMethod === RefundMethod.GATEWAY && (!provider.supportsRefunds || !provider.requestRefund)) {
     const failedRefund = await PaymentsRepo.transaction(async (tx) => {
       return RefundsRepo.updateRefundStatus(tx, refund.id, {
         status: RefundStatus.FAILED,
@@ -147,22 +185,69 @@ const requestRefund = async (input: RequestRefundInput) => {
   }
 
   try {
-    const providerResult = await provider.requestRefund({
-      paymentId: payment.id,
-      providerPaymentId: payment.providerPaymentId || undefined,
-      amount,
-      currency: payment.currency,
-      reason,
-      idempotencyKey: idempotencyKey || undefined,
-    });
+    const providerResult =
+      effectiveMethod === RefundMethod.WALLET
+        ? {
+            status: RefundStatus.SUCCESSFUL,
+            providerRefundId: `WALLET-REFUND-${refund.id}`,
+            rawPayload: { refundMethod: 'WALLET', customerAccountId: paymentCustomerAccountId },
+          }
+        : effectiveMethod === RefundMethod.BANK_TRANSFER
+          ? {
+              status: RefundStatus.SUCCESSFUL,
+              providerRefundId: bankReference || `BANK-REFUND-${refund.id}`,
+              rawPayload: { refundMethod: 'BANK_TRANSFER', bankReference: bankReference ?? null },
+            }
+          : await provider.requestRefund!({
+              paymentId: payment.id,
+              providerPaymentId: payment.providerPaymentId || undefined,
+              amount,
+              currency: payment.currency,
+              reason,
+              idempotencyKey: idempotencyKey || undefined,
+            });
 
     // 4. Update status & persist ledger entries based on provider result
     const finalizedRefund = await PaymentsRepo.transaction(async (tx) => {
       if (providerResult.status === RefundStatus.SUCCESSFUL) {
+        const now = new Date();
+
+        if (effectiveMethod === RefundMethod.WALLET) {
+          if (!paymentCustomerAccountId) {
+            throw new AppError(
+              'Cannot refund to wallet: customer account could not be resolved for this payment.',
+              httpStatus.BAD_REQUEST
+            );
+          }
+          if (typeof tx.customerAccount?.update === 'function') {
+            await tx.customerAccount.update({
+              where: { id: paymentCustomerAccountId },
+              data: { walletBalance: { increment: refund.amount } },
+            });
+          }
+          if (typeof tx.walletTransaction?.create === 'function') {
+            await tx.walletTransaction.create({
+              data: {
+                customerAccountId: paymentCustomerAccountId,
+                amount: refund.amount,
+                walletDelta: refund.amount,
+                reservedDelta: 0,
+                currency: refund.currency,
+                type: WalletTransactionType.REFUND,
+                reservationId: payment.reservationId ?? undefined,
+                paymentId: payment.id,
+                idempotencyKey: `refund_wallet_tx:${refund.id}`,
+                note: reason || `استرداد وجه پرداخت ${payment.id} به کیف پول`,
+              },
+            });
+          }
+        }
+
         const updated = await RefundsRepo.updateRefundStatus(tx, refund.id, {
           status: RefundStatus.SUCCESSFUL,
           providerRefundId: providerResult.providerRefundId,
-          processedAt: new Date(),
+          processedAt: now,
+          refundedAt: now,
           rawPayload: providerResult.rawPayload as Prisma.InputJsonValue,
         });
 
@@ -175,17 +260,30 @@ const requestRefund = async (input: RequestRefundInput) => {
           description: `Refund disbursement for payment ${payment.id}`,
         });
 
-        if (payment.reservationId) {
-          const { totalRefundedOrPending } = await RefundsRepo.calculateRefundableBalance(
-            tx,
-            payment.id,
-            payment.amount
-          );
+        const { totalRefundedOrPending } = await RefundsRepo.calculateRefundableBalance(
+          tx,
+          payment.id,
+          payment.amount
+        );
+        const isFullyRefunded = totalRefundedOrPending >= payment.amount;
 
-          const newPaymentState =
-            totalRefundedOrPending >= payment.amount
-              ? ReservationPaymentState.REFUNDED
-              : ReservationPaymentState.PARTIALLY_PAID;
+        if (typeof tx.payment?.update === 'function') {
+          await tx.payment.update({
+            where: { id: payment.id },
+            data: {
+              refundedAmount: Math.min(payment.amount, totalRefundedOrPending),
+              refundedAt: now,
+              ...(isFullyRefunded ? { status: PaymentStatus.REFUNDED } : {}),
+            },
+          });
+        }
+
+        let reversedCommissionAmount = 0;
+
+        if (payment.reservationId) {
+          const newPaymentState = isFullyRefunded
+            ? ReservationPaymentState.REFUNDED
+            : ReservationPaymentState.PARTIALLY_PAID;
 
           await tx.reservation.update({
             where: { id: payment.reservationId },
@@ -194,11 +292,12 @@ const requestRefund = async (input: RequestRefundInput) => {
 
           if (newPaymentState === ReservationPaymentState.REFUNDED) {
             if (typeof commissionsStation?.reverseCommissionForReservation === 'function') {
-              await commissionsStation.reverseCommissionForReservation(
+              const rev = await commissionsStation.reverseCommissionForReservation(
                 payment.reservationId,
                 { reason: reason || `Payment ${payment.id} fully refunded` },
                 tx
               );
+              reversedCommissionAmount = (rev as { commissionAmount?: number } | null)?.commissionAmount ?? 0;
             }
             if (typeof discountsStation?.releaseDiscountForReservation === 'function') {
               await Promise.resolve(
@@ -211,13 +310,7 @@ const requestRefund = async (input: RequestRefundInput) => {
             }
           }
         } else if (payment.groupBookingId) {
-          const { totalRefundedOrPending } = await RefundsRepo.calculateRefundableBalance(
-            tx,
-            payment.id,
-            payment.amount
-          );
-
-          if (totalRefundedOrPending >= payment.amount) {
+          if (isFullyRefunded) {
             if (typeof tx.groupBooking?.update === 'function') {
               await tx.groupBooking.update({
                 where: { id: payment.groupBookingId },
@@ -237,11 +330,12 @@ const requestRefund = async (input: RequestRefundInput) => {
               });
               for (const child of children) {
                 if (typeof commissionsStation?.reverseCommissionForReservation === 'function') {
-                  await commissionsStation.reverseCommissionForReservation(
+                  const rev = await commissionsStation.reverseCommissionForReservation(
                     child.id,
                     { reason: reason || `Group payment ${payment.id} fully refunded` },
                     tx
                   );
+                  reversedCommissionAmount += (rev as { commissionAmount?: number } | null)?.commissionAmount ?? 0;
                 }
                 if (typeof discountsStation?.releaseDiscountForReservation === 'function') {
                   await Promise.resolve(
@@ -256,6 +350,44 @@ const requestRefund = async (input: RequestRefundInput) => {
             }
           }
         }
+
+        if (reversedCommissionAmount > 0 && typeof tx.refund?.update === 'function') {
+          await tx.refund.update({
+            where: { id: updated.id },
+            data: { reversedCommissionAmount },
+          });
+        }
+
+        await accountingService.postRefund(
+          {
+            refundId: updated.id,
+            gamingCenterId,
+            customerAccountId: paymentCustomerAccountId,
+            amount: updated.amount,
+            toCustomerWallet: effectiveMethod === RefundMethod.WALLET,
+            wasSettledToCenter: reversedCommissionAmount > 0,
+            reversedCommissionAmount,
+            currency: updated.currency,
+            processedAt: now,
+          },
+          tx
+        );
+
+        await auditService.recordLog({
+          gamingCenterId,
+          userId: requestedById,
+          customerId: paymentCustomerAccountId ?? undefined,
+          action: 'PAYMENT_REFUND_SUCCEEDED',
+          entity: 'Refund',
+          entityId: updated.id,
+          newData: {
+            paymentId: payment.id,
+            amount: updated.amount,
+            refundMethod: effectiveMethod,
+            paymentMarkedRefunded: isFullyRefunded,
+            reversedCommissionAmount,
+          },
+        });
 
         return updated;
       } else if (providerResult.status === RefundStatus.FAILED) {

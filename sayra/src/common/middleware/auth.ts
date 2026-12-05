@@ -125,6 +125,7 @@ function extractActorProfile(actorType: SessionActorType, user: Record<string, u
       email: user.email ?? null,
       isActive: user.isActive,
       isSuperuser: user.isSuperuser,
+      financeRole: user.financeRole ?? null,
       totpEnabled: Boolean(user.totpEnabled),
       totpSetupCompleted: Boolean(user.totpSetupCompleted),
       totpEnabledAt: user.totpEnabledAt ?? null,

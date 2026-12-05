@@ -57,7 +57,11 @@ describe('CommissionsRepo', () => {
       expect(policyMock.upsert).toHaveBeenCalledWith({
         where: { gamingCenterId: 'gc-1' },
         create: data,
-        update: data
+        update: expect.objectContaining({
+          ...data,
+          version: { increment: 1 },
+          effectiveFrom: expect.any(Date),
+        }),
       });
     });
   });

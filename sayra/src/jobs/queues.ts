@@ -9,6 +9,9 @@ export const REMINDERS_QUEUE_NAME = 'reservation-reminders';
 export const NOTIFICATIONS_QUEUE_NAME = 'notifications-dispatch';
 export const INTEGRATION_WEBHOOK_QUEUE_NAME = 'integration-webhooks';
 export const SHORT_LINK_CLICKS_QUEUE_NAME = 'short-link-clicks';
+export const COMMISSION_CALC_QUEUE_NAME = 'commission-calculation';
+export const PAYMENT_RECALC_QUEUE_NAME = 'payment-recalculation';
+export const FINANCE_EXPORT_QUEUE_NAME = 'finance-exports';
 
 export const smsQueue = new Queue(SMS_QUEUE_NAME, defaultQueueOptions);
 export const analyticsQueue = new Queue(ANALYTICS_QUEUE_NAME, defaultQueueOptions);
@@ -17,6 +20,30 @@ export const remindersQueue = new Queue(REMINDERS_QUEUE_NAME, defaultQueueOption
 export const notificationsQueue = new Queue(NOTIFICATIONS_QUEUE_NAME, defaultQueueOptions);
 export const integrationWebhookQueue = new Queue(INTEGRATION_WEBHOOK_QUEUE_NAME, defaultQueueOptions);
 export const shortLinkClicksQueue = new Queue(SHORT_LINK_CLICKS_QUEUE_NAME, defaultQueueOptions);
+export const commissionCalcQueue = new Queue(COMMISSION_CALC_QUEUE_NAME, {
+  ...defaultQueueOptions,
+  defaultJobOptions: {
+    ...(defaultQueueOptions.defaultJobOptions || {}),
+    attempts: 5,
+    backoff: { type: 'exponential', delay: 5000 },
+  },
+});
+export const paymentRecalcQueue = new Queue(PAYMENT_RECALC_QUEUE_NAME, {
+  ...defaultQueueOptions,
+  defaultJobOptions: {
+    ...(defaultQueueOptions.defaultJobOptions || {}),
+    attempts: 5,
+    backoff: { type: 'exponential', delay: 5000 },
+  },
+});
+export const financeExportQueue = new Queue(FINANCE_EXPORT_QUEUE_NAME, {
+  ...defaultQueueOptions,
+  defaultJobOptions: {
+    ...(defaultQueueOptions.defaultJobOptions || {}),
+    attempts: 3,
+    backoff: { type: 'exponential', delay: 5000 },
+  },
+});
 
 // Prevent unhandled error events during Redis downtime
 const queues = [
@@ -27,6 +54,9 @@ const queues = [
   notificationsQueue,
   integrationWebhookQueue,
   shortLinkClicksQueue,
+  commissionCalcQueue,
+  paymentRecalcQueue,
+  financeExportQueue,
 ];
 for (const queue of queues) {
   if (queue && typeof queue.on === 'function') {

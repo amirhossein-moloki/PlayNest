@@ -1,5 +1,6 @@
 import { Prisma, WalletChargeStatus, WalletTransactionType } from '@prisma/client';
 import { prisma } from '../../config/prisma';
+import { accountingService } from '../accounting/accounting.service';
 import {
   formatCurrencyAmount,
   getRecipientPreferredLanguage,
@@ -139,12 +140,27 @@ export const WalletChargeRepo = {
         data: {
           customerAccountId: charge.customerAccountId,
           amount: charge.amount,
+          walletDelta: charge.amount,
+          reservedDelta: 0,
           currency: charge.currency,
           type: WalletTransactionType.DEPOSIT,
           walletChargeId: charge.id,
+          idempotencyKey: `wallet_charge_deposit:${charge.id}`,
           note: `شارژ آنلاین کیف پول از طریق درگاه زیبال (شناسه پیگیری: ${charge.trackId || charge.id})`,
         },
       });
+
+      await accountingService.postWalletCharge(
+        {
+          walletChargeId: charge.id,
+          customerAccountId: charge.customerAccountId,
+          amount: charge.amount,
+          currency: charge.currency,
+          paidAt: updatedCharge.paidAt ?? new Date(),
+          trackId: charge.trackId,
+        },
+        tx
+      );
 
       // 6. Create in-app customer notification
       const chargeLang = getRecipientPreferredLanguage((charge as { customerAccount?: unknown }).customerAccount);

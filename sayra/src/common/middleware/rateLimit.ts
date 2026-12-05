@@ -251,3 +251,17 @@ export const onboardingOtpVerifyRateLimiter = createPlatformAdminRateLimiter({
   prefix: 'rl:onb:otp:',
   message: 'Too many onboarding OTP verification attempts. Please wait before retrying.',
 });
+
+export const platformFinanceRateLimiter = createPlatformAdminRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  prefix: 'rl:pa:finance:',
+  message: 'Too many platform finance requests. Please slow down and try again shortly.',
+});
+
+export const platformFinanceExportRateLimiter = createPlatformAdminRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 15,
+  prefix: 'rl:pa:finance:export:',
+  message: 'Too many finance export requests. Please wait before generating another export.',
+});

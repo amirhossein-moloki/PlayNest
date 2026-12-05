@@ -3,6 +3,7 @@ import healthRouter from './health.routes';
 import authRouter from '../modules/auth/auth.routes';
 import gamingCenterRouter from '../modules/gamingCenter/gamingCenter.routes';
 import platformAdminRouter from '../modules/platform-admin/platform-admin.routes';
+import { platformFinanceRouter } from '../modules/platform-finance/finance.routes';
 import {
   platformAdminCatalogRouter,
   publicCatalogRouter,
@@ -98,6 +99,7 @@ router.use('/auth', authRouter);
 router.use('/locations', locationsRouter);
 router.use('/onboarding', onboardingRouter);
 router.use('/gamingCenters/:gamingCenterId/verification', gamingCenterVerificationRouter);
+router.use('/platform-admin/finance', platformFinanceRouter);
 router.use('/platform-admin', platformAdminRouter);
 router.use('/platform-admin/catalog', platformAdminCatalogRouter);
 router.use('/catalog', publicCatalogRouter);

@@ -60,10 +60,33 @@ export function buildResourceRegistry(components?: { coverImageComponentId?: str
         actions: {
           delete: { isAccessible: false, isVisible: false },
           bulkDelete: { isAccessible: false, isVisible: false },
+          new: {
+            before: async (request: any) => {
+              if (request?.payload) {
+                delete request.payload.walletBalance;
+                delete request.payload.reservedBalance;
+                delete request.payload.lastWithdrawalRequestAt;
+              }
+              return request;
+            },
+          },
+          edit: {
+            before: async (request: any) => {
+              if (request?.payload) {
+                delete request.payload.walletBalance;
+                delete request.payload.reservedBalance;
+                delete request.payload.lastWithdrawalRequestAt;
+              }
+              return request;
+            },
+          },
         },
         properties: {
           ...buildSensitivePropertiesConfiguration(),
           id: { isVisible: { list: true, show: true, edit: false, filter: true } },
+          walletBalance: { isVisible: { list: true, show: true, edit: false, filter: false } },
+          reservedBalance: { isVisible: { list: true, show: true, edit: false, filter: false } },
+          lastWithdrawalRequestAt: { isVisible: { list: false, show: true, edit: false, filter: false } },
           sayraReviewComment: { type: 'textarea' },
           sayraRatedAt: { isVisible: { list: false, show: true, edit: false, filter: false } },
           sayraRatedByAdminId: { isVisible: { list: false, show: true, edit: false, filter: false } },

@@ -3,6 +3,8 @@ import {
   WalletTransactionType,
   ReservationPaymentState,
   PaymentStatus,
+  RefundMethod,
+  RefundStatus,
   ReservationStatus,
   GamingSessionStatus,
 } from '@prisma/client';
@@ -11,6 +13,8 @@ import { prisma } from '../../config/prisma';
 import logger from '../../config/logger';
 import { commissionsStation } from '../commissions/commissions.station';
 import { resolveReservationPayableAmount } from '../payments/payment-calculation';
+import { LedgerRepo } from '../payments/ledger.repo';
+import { accountingService } from '../accounting/accounting.service';
 
 export const walletService = {
   async credit(
@@ -29,10 +33,15 @@ export const walletService = {
       await WalletRepo.createTransaction({
         customerAccountId,
         amount,
+        walletDelta: amount,
+        reservedDelta: 0,
         type,
         currency,
         reservationId,
         note,
+        ...(type === WalletTransactionType.REFUND && reservationId
+          ? { idempotencyKey: `reservation_refund_wallet:${reservationId}` }
+          : {}),
       }, t);
     };
 
@@ -143,8 +152,81 @@ export const walletService = {
         // Update reservation payment state to REFUNDED
         await WalletRepo.updateReservationPaymentState(reservationId, ReservationPaymentState.REFUNDED, t);
 
-        // Mark successful payments as REFUNDED
+        // Capture paid payment before marking REFUNDED so we can mirror a Refund + Ledger + Journal entry
+        let primaryPaidPayment: { id: string; gamingCenterId: string } | null = null;
+        if (typeof t.payment?.findFirst === 'function') {
+          primaryPaidPayment = await t.payment.findFirst({
+            where: {
+              OR: [
+                { reservationId },
+                ...(reservation.groupBookingId ? [{ groupBookingId: reservation.groupBookingId }] : []),
+              ],
+              status: PaymentStatus.PAID,
+            },
+            orderBy: { paidAt: 'desc' },
+            select: { id: true, gamingCenterId: true },
+          });
+        }
+
+        // Mark successful payments as REFUNDED (sets refundedAmount & refundedAt)
         await WalletRepo.updatePaymentsStatus(reservationId, PaymentStatus.PAID, PaymentStatus.REFUNDED, t);
+
+        // Record an auditable Refund row when the transaction client supports Refund
+        if (
+          primaryPaidPayment &&
+          typeof (t as { refund?: { upsert?: unknown } })?.refund?.upsert === 'function'
+        ) {
+          const refundRecord = await t.refund.upsert({
+            where: {
+              refund_idempotency_key: {
+                gamingCenterId: primaryPaidPayment.gamingCenterId,
+                idempotencyKey: `wallet-refund:${reservationId}`,
+              },
+            },
+            update: {},
+            create: {
+              gamingCenterId: primaryPaidPayment.gamingCenterId,
+              paymentId: primaryPaidPayment.id,
+              reservationId,
+              customerAccountId: reservation.customerAccountId,
+              amount: refundAmount,
+              currency,
+              status: RefundStatus.SUCCESSFUL,
+              refundMethod: RefundMethod.WALLET,
+              destinationType: 'CUSTOMER_WALLET',
+              destinationReference: reservation.customerAccountId,
+              reason: 'Reservation canceled/expired refund to customer wallet',
+              idempotencyKey: `wallet-refund:${reservationId}`,
+              processedAt: new Date(),
+              refundedAt: new Date(),
+            },
+          });
+
+          if (typeof LedgerRepo?.createRefundEntry === 'function') {
+            await LedgerRepo.createRefundEntry(t, {
+              gamingCenterId: primaryPaidPayment.gamingCenterId,
+              paymentId: primaryPaidPayment.id,
+              refundId: refundRecord.id,
+              amount: refundAmount,
+              currency,
+              description: `Wallet refund for canceled/expired reservation ${reservationId}`,
+            });
+          }
+
+          await accountingService.postRefund(
+            {
+              refundId: refundRecord.id,
+              gamingCenterId: primaryPaidPayment.gamingCenterId,
+              customerAccountId: reservation.customerAccountId,
+              amount: refundAmount,
+              toCustomerWallet: true,
+              wasSettledToCenter: false,
+              currency,
+              processedAt: new Date(),
+            },
+            t
+          );
+        }
 
         // Reverse any calculated commission for this refunded reservation
         if (typeof commissionsStation?.reverseCommissionForReservation === 'function') {

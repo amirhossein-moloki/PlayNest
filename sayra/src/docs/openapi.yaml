@@ -5984,6 +5984,442 @@ components:
           example: true
         data:
           $ref: '#/components/schemas/CdnConfigData'
+    FinancePeriodMetadata:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date-time
+        toExclusive:
+          type: string
+          format: date-time
+        toInclusive:
+          type: string
+          format: date-time
+        timezone:
+          type: string
+          example: Asia/Tehran
+        calendar:
+          type: string
+          enum: [gregorian, jalali]
+        label:
+          type: string
+    FinanceOverviewMetrics:
+      type: object
+      properties:
+        customerPaidTotal:
+          type: integer
+        gatewayPaidTotal:
+          type: integer
+        walletPaidTotal:
+          type: integer
+        hybridPaidTotal:
+          type: integer
+        inPersonSalesTotal:
+          type: integer
+        walletChargesTotal:
+          type: integer
+        grossServiceSales:
+          type: integer
+        netServiceSales:
+          type: integer
+        refundSuccessfulTotal:
+          type: integer
+        refundPendingTotal:
+          type: integer
+        refundFailedTotal:
+          type: integer
+        customerWalletLiability:
+          type: integer
+        customerReservedLiability:
+          type: integer
+        gamingCenterPayable:
+          type: integer
+        gamingCenterReservedPayable:
+          type: integer
+        customerWithdrawalsSuccessfulTotal:
+          type: integer
+        gamingCenterPayoutsSuccessfulTotal:
+          type: integer
+        commissionCalculatedTotal:
+          type: integer
+        commissionConfirmedTotal:
+          type: integer
+        commissionCollectedTotal:
+          type: integer
+        commissionReversedTotal:
+          type: integer
+        commissionNetRevenue:
+          type: integer
+        platformFundedDiscountsTotal:
+          type: integer
+        merchantFundedDiscountsTotal:
+          type: integer
+        platformExpensesTotal:
+          type: integer
+        gatewayFeesTotal:
+          type: integer
+        openReceivablesFromCentersTotal:
+          type: integer
+        overduePayablesTotal:
+          type: integer
+    FinanceReportEnvelope:
+      type: object
+      required:
+      - success
+      - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          additionalProperties: true
+    FinanceOverviewResponse:
+      type: object
+      required:
+      - success
+      - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            reportVersion:
+              type: string
+            generatedAt:
+              type: string
+              format: date-time
+            currency:
+              type: string
+              enum: [IRR, IRT]
+            baseDatabaseCurrency:
+              type: string
+              example: IRR
+            period:
+              $ref: '#/components/schemas/FinancePeriodMetadata'
+            metrics:
+              $ref: '#/components/schemas/FinanceOverviewMetrics'
+    FinanceGamingCentersResponse:
+      $ref: '#/components/schemas/FinanceReportEnvelope'
+    FinanceGamingCenterDetailResponse:
+      $ref: '#/components/schemas/FinanceReportEnvelope'
+    FinanceCustomersResponse:
+      $ref: '#/components/schemas/FinanceReportEnvelope'
+    FinanceCustomerDetailResponse:
+      $ref: '#/components/schemas/FinanceReportEnvelope'
+    FinanceCommissionsResponse:
+      $ref: '#/components/schemas/FinanceReportEnvelope'
+    FinanceSettlementsResponse:
+      $ref: '#/components/schemas/FinanceReportEnvelope'
+    FinanceTransactionsResponse:
+      $ref: '#/components/schemas/FinanceReportEnvelope'
+    FinanceRefundsResponse:
+      $ref: '#/components/schemas/FinanceReportEnvelope'
+    FinanceMonthlyYearlyResponse:
+      $ref: '#/components/schemas/FinanceReportEnvelope'
+    FinanceExportJob:
+      type: object
+      properties:
+        id:
+          type: string
+        reportType:
+          type: string
+        format:
+          type: string
+          enum: [CSV, XLSX, JSON]
+        status:
+          type: string
+          enum: [PENDING, PROCESSING, COMPLETED, FAILED, EXPIRED]
+        currency:
+          type: string
+          enum: [IRR, IRT]
+        rowCount:
+          type: integer
+          nullable: true
+        fileName:
+          type: string
+          nullable: true
+        checksumSha256:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    FinanceExportCreateRequest:
+      type: object
+      required:
+      - reportType
+      properties:
+        reportType:
+          type: string
+          enum:
+          - OVERVIEW
+          - GAMING_CENTERS
+          - GAMING_CENTER_DETAIL
+          - CUSTOMERS
+          - CUSTOMER_DETAIL
+          - COMMISSIONS
+          - SETTLEMENTS
+          - TRANSACTIONS
+          - REFUNDS
+          - MONTHLY
+          - YEARLY
+        format:
+          type: string
+          enum: [CSV, XLSX, JSON]
+          default: CSV
+        async:
+          type: boolean
+          default: false
+        filters:
+          type: object
+          additionalProperties: true
+    LegalTaxEntityUpsertRequest:
+      type: object
+      required:
+      - entityType
+      - legalName
+      properties:
+        entityType:
+          type: string
+          enum: [INDIVIDUAL, LEGAL_ENTITY, UNKNOWN]
+        legalName:
+          type: string
+        tradeName:
+          type: string
+        nationalId:
+          type: string
+        economicCode:
+          type: string
+        registrationNumber:
+          type: string
+        legalAddress:
+          type: string
+        postalCode:
+          type: string
+        contactPhone:
+          type: string
+        taxRegistrationStatus:
+          type: string
+          enum: [UNKNOWN, PENDING_VERIFICATION, NOT_REGISTERED, REGISTERED, EXEMPT, SUSPENDED]
+        vatStatus:
+          type: string
+          enum: [UNKNOWN, PENDING_VERIFICATION, TAXABLE, EXEMPT, ZERO_RATED]
+        verifiedBankIban:
+          type: string
+        verifiedBankAccountHolder:
+          type: string
+        verifiedBankName:
+          type: string
+        markVerified:
+          type: boolean
+    TaxRuleCreateRequest:
+      type: object
+      required:
+      - code
+      - name
+      - appliesTo
+      - effectiveFrom
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        appliesTo:
+          type: string
+          enum: [SERVICE, COMMISSION, ADVERTISEMENT, ALL]
+        rateBps:
+          type: integer
+          nullable: true
+        isExempt:
+          type: boolean
+          default: false
+        isConfirmedByOwner:
+          type: boolean
+          default: false
+        effectiveFrom:
+          type: string
+          format: date-time
+        effectiveTo:
+          type: string
+          format: date-time
+          nullable: true
+        legalBasisNote:
+          type: string
+    InvoiceIssueRequest:
+      type: object
+      required:
+      - invoiceType
+      properties:
+        invoiceType:
+          type: string
+          enum: [CUSTOMER_SERVICE, COMMISSION_B2B, CREDIT_NOTE, DEBIT_NOTE, CORRECTION, CANCELLATION]
+        reservationId:
+          type: string
+        earningId:
+          type: string
+        fiscalYear:
+          type: integer
+        notes:
+          type: string
+    CreditNoteIssueRequest:
+      type: object
+      required:
+      - amount
+      - reason
+      properties:
+        amount:
+          type: integer
+        reason:
+          type: string
+        refundId:
+          type: string
+    PlatformExpenseCreateRequest:
+      type: object
+      required:
+      - category
+      - amount
+      - expenseDate
+      properties:
+        category:
+          type: string
+          enum:
+          - GATEWAY_FEE
+          - BANK_TRANSFER_FEE
+          - SMS_NOTIFICATION
+          - INFRASTRUCTURE
+          - MARKETING_SUBSIDY
+          - MARKETING_AD
+          - PAYROLL
+          - LEGAL_ACCOUNTING
+          - TAX_DUTY
+          - OFFICE_OPERATIONS
+          - OTHER
+        amount:
+          type: integer
+        taxAmount:
+          type: integer
+          default: 0
+        currency:
+          type: string
+          enum: [IRR]
+          default: IRR
+        expenseDate:
+          type: string
+          format: date-time
+        payeeName:
+          type: string
+        invoiceNumber:
+          type: string
+        paymentMethod:
+          type: string
+        paymentReference:
+          type: string
+        description:
+          type: string
+    ManualJournalEntryRequest:
+      type: object
+      required:
+      - description
+      - reason
+      - idempotencyKey
+      - lines
+      properties:
+        entryDate:
+          type: string
+          format: date-time
+        description:
+          type: string
+        reason:
+          type: string
+        gamingCenterId:
+          type: string
+        customerAccountId:
+          type: string
+        supportingDocUrl:
+          type: string
+        idempotencyKey:
+          type: string
+        lines:
+          type: array
+          minItems: 2
+          items:
+            type: object
+            required:
+            - accountCode
+            properties:
+              accountCode:
+                type: string
+              debit:
+                type: integer
+              credit:
+                type: integer
+              description:
+                type: string
+    SettlementBatchCreateRequest:
+      type: object
+      required:
+      - gamingCenterId
+      - periodStart
+      - periodEnd
+      properties:
+        gamingCenterId:
+          type: string
+        periodStart:
+          type: string
+          format: date-time
+        periodEnd:
+          type: string
+          format: date-time
+        notes:
+          type: string
+    ReconciliationRunRequest:
+      type: object
+      properties:
+        scope:
+          type: string
+          enum: [FULL_PLATFORM, GAMING_CENTER, PAYMENTS_ONLY, WALLETS_ONLY]
+          default: FULL_PLATFORM
+        gamingCenterId:
+          type: string
+        from:
+          type: string
+        to:
+          type: string
+        limit:
+          type: integer
+          default: 100
+    ResolveNoShowRequest:
+      type: object
+      required:
+      - decision
+      - reason
+      properties:
+        decision:
+          type: string
+          enum: [SETTLED_TO_CENTER, REFUNDED_TO_CUSTOMER]
+        reason:
+          type: string
+    ManualPaymentCreateRequest:
+      type: object
+      required:
+      - method
+      properties:
+        method:
+          type: string
+          enum: [CASH, CARD, POS, CARD_TO_CARD, MANUAL, GIFT_CARD, MEMBERSHIP]
+        amount:
+          type: integer
+          minimum: 1
+        bankReference:
+          type: string
+        referenceCode:
+          type: string
+        note:
+          type: string
 paths:
   /public/advertisements/slider:
     get:
@@ -24606,7 +25042,1398 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
+  /gamingCenters/{gamingCenterId}/reservation/{reservationId}/payments/manual:
+    post:
+      operationId: recordManualReservationPayment
+      summary: Record in-person / walk-in / POS / card-to-card reservation payment
+      description: Records a merchant-direct manual payment collected at the gaming center without crediting PlayNest settlement payable.
+      tags:
+      - Payments
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: gamingCenterId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: reservationId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualPaymentCreateRequest'
+      responses:
+        '201':
+          description: Manual payment recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /platform-admin/finance/definitions:
+    get:
+      operationId: getPlatformFinanceDefinitions
+      summary: Get platform finance metric formulas and historical data limitations
+      description: Also accessible via the root alias /api/platform-admin/finance/definitions.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Metric dictionary and historical data gap notes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/overview:
+    get:
+      operationId: getPlatformFinanceOverview
+      summary: Get platform-wide financial overview KPIs for any date range
+      description: Also accessible via /api/platform-admin/finance/overview.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: from
+        in: query
+        schema:
+          type: string
+      - name: to
+        in: query
+        schema:
+          type: string
+      - name: period
+        in: query
+        schema:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+      - name: year
+        in: query
+        schema:
+          type: integer
+      - name: month
+        in: query
+        schema:
+          type: integer
+      - name: calendar
+        in: query
+        schema:
+          type: string
+          enum: [gregorian, jalali]
+          default: gregorian
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+          default: IRR
+      - name: gamingCenterId
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Platform financial overview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceOverviewResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/gaming-centers:
+    get:
+      operationId: listPlatformFinanceGamingCenters
+      summary: List aggregated financial reports per gaming center
+      description: Also accessible via /api/platform-admin/finance/gaming-centers.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: from
+        in: query
+        schema:
+          type: string
+      - name: to
+        in: query
+        schema:
+          type: string
+      - name: period
+        in: query
+        schema:
+          type: string
+      - name: year
+        in: query
+        schema:
+          type: integer
+      - name: month
+        in: query
+        schema:
+          type: integer
+      - name: calendar
+        in: query
+        schema:
+          type: string
+          enum: [gregorian, jalali]
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      - name: gamingCenterId
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum: [ACTIVE, INACTIVE, ALL]
+      - name: search
+        in: query
+        schema:
+          type: string
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 20
+      - name: sortBy
+        in: query
+        schema:
+          type: string
+          enum: [name, grossSales, commission, walletBalance, createdAt, netPayout]
+      - name: sortOrder
+        in: query
+        schema:
+          type: string
+          enum: [asc, desc]
+      responses:
+        '200':
+          description: Paginated gaming center financial rollup
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceGamingCentersResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/gaming-centers/{id}:
+    get:
+      operationId: getPlatformFinanceGamingCenterDetail
+      summary: Get full auditable financial dossier for a single gaming center
+      description: Also accessible via /api/platform-admin/finance/gaming-centers/{id}.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: from
+        in: query
+        schema:
+          type: string
+      - name: to
+        in: query
+        schema:
+          type: string
+      - name: period
+        in: query
+        schema:
+          type: string
+      - name: calendar
+        in: query
+        schema:
+          type: string
+          enum: [gregorian, jalali]
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      responses:
+        '200':
+          description: Single gaming center financial dossier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceGamingCenterDetailResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /platform-admin/finance/customers:
+    get:
+      operationId: listPlatformFinanceCustomers
+      summary: List customer financial summaries (tax PII masked by default)
+      description: Also accessible via /api/platform-admin/finance/customers.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: from
+        in: query
+        schema:
+          type: string
+      - name: to
+        in: query
+        schema:
+          type: string
+      - name: period
+        in: query
+        schema:
+          type: string
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      - name: customerId
+        in: query
+        schema:
+          type: string
+      - name: search
+        in: query
+        schema:
+          type: string
+      - name: includeTaxPii
+        in: query
+        schema:
+          type: boolean
+          default: false
+      - name: page
+        in: query
+        schema:
+          type: integer
+      - name: limit
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Customer financial report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceCustomersResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/customers/{id}:
+    get:
+      operationId: getPlatformFinanceCustomerDetail
+      summary: Get full financial dossier for a single customer
+      description: Also accessible via /api/platform-admin/finance/customers/{id}.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: from
+        in: query
+        schema:
+          type: string
+      - name: to
+        in: query
+        schema:
+          type: string
+      - name: includeTaxPii
+        in: query
+        schema:
+          type: boolean
+          default: false
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      responses:
+        '200':
+          description: Customer financial dossier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceCustomerDetailResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /platform-admin/finance/commissions:
+    get:
+      operationId: listPlatformFinanceCommissions
+      summary: List commission earnings report with policy snapshot and reversals
+      description: Also accessible via /api/platform-admin/finance/commissions.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: from
+        in: query
+        schema:
+          type: string
+      - name: to
+        in: query
+        schema:
+          type: string
+      - name: gamingCenterId
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          type: string
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      - name: page
+        in: query
+        schema:
+          type: integer
+      - name: limit
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Commission report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceCommissionsResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/settlements:
+    get:
+      operationId: listPlatformFinanceSettlements
+      summary: List gaming center withdrawal settlements and batches
+      description: Also accessible via /api/platform-admin/finance/settlements.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: from
+        in: query
+        schema:
+          type: string
+      - name: to
+        in: query
+        schema:
+          type: string
+      - name: gamingCenterId
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          type: string
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      - name: page
+        in: query
+        schema:
+          type: integer
+      - name: limit
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Settlements report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceSettlementsResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/settlements/batches:
+    post:
+      operationId: createPlatformFinanceSettlementBatch
+      summary: Create a settlement batch for a gaming center period with receivable offset
+      description: Also accessible via /api/platform-admin/finance/settlements/batches.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettlementBatchCreateRequest'
+      responses:
+        '201':
+          description: Settlement batch created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /platform-admin/finance/settlements/{id}:
+    get:
+      operationId: getPlatformFinanceSettlementDetail
+      summary: Get settlement batch or withdrawal settlement detail
+      description: Also accessible via /api/platform-admin/finance/settlements/{id}.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      responses:
+        '200':
+          description: Settlement detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /platform-admin/finance/transactions:
+    get:
+      operationId: listPlatformFinanceTransactions
+      summary: Search unified financial transactions ledger across all event types
+      description: Also accessible via /api/platform-admin/finance/transactions.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: from
+        in: query
+        schema:
+          type: string
+      - name: to
+        in: query
+        schema:
+          type: string
+      - name: transactionId
+        in: query
+        schema:
+          type: string
+      - name: customerId
+        in: query
+        schema:
+          type: string
+      - name: gamingCenterId
+        in: query
+        schema:
+          type: string
+      - name: reservationId
+        in: query
+        schema:
+          type: string
+      - name: type
+        in: query
+        schema:
+          type: string
+          enum: [PAYMENT, WALLET_CHARGE, REFUND, CUSTOMER_WITHDRAWAL, GAMING_CENTER_WITHDRAWAL, COMMISSION, SETTLEMENT, PLATFORM_EXPENSE]
+      - name: paymentMethod
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          type: string
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      - name: page
+        in: query
+        schema:
+          type: integer
+      - name: limit
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Unified transaction ledger
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceTransactionsResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/refunds:
+    get:
+      operationId: listPlatformFinanceRefunds
+      summary: List refunds with reversed commission and shortfall receivable linkage
+      description: Also accessible via /api/platform-admin/finance/refunds.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: from
+        in: query
+        schema:
+          type: string
+      - name: to
+        in: query
+        schema:
+          type: string
+      - name: gamingCenterId
+        in: query
+        schema:
+          type: string
+      - name: customerId
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          type: string
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      - name: page
+        in: query
+        schema:
+          type: integer
+      - name: limit
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Refunds report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceRefundsResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/reports/monthly:
+    get:
+      operationId: getPlatformFinanceMonthlyReport
+      summary: Get monthly financial rollup with CSV/XLSX export option
+      description: Also accessible via /api/platform-admin/finance/reports/monthly.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: scope
+        in: query
+        schema:
+          type: string
+          enum: [PLATFORM, GAMING_CENTER, CUSTOMER]
+          default: PLATFORM
+      - name: year
+        in: query
+        schema:
+          type: integer
+      - name: month
+        in: query
+        schema:
+          type: integer
+      - name: calendar
+        in: query
+        schema:
+          type: string
+          enum: [gregorian, jalali]
+      - name: gamingCenterId
+        in: query
+        schema:
+          type: string
+      - name: customerId
+        in: query
+        schema:
+          type: string
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      - name: format
+        in: query
+        schema:
+          type: string
+          enum: [json, csv, xlsx]
+          default: json
+      responses:
+        '200':
+          description: Monthly report JSON or downloadable CSV/XLSX file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceMonthlyYearlyResponse'
+            text/csv:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/reports/yearly:
+    get:
+      operationId: getPlatformFinanceYearlyReport
+      summary: Get yearly financial rollup whose totals equal the sum of its monthly buckets
+      description: Also accessible via /api/platform-admin/finance/reports/yearly.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: scope
+        in: query
+        schema:
+          type: string
+          enum: [PLATFORM, GAMING_CENTER, CUSTOMER]
+          default: PLATFORM
+      - name: year
+        in: query
+        schema:
+          type: integer
+      - name: calendar
+        in: query
+        schema:
+          type: string
+          enum: [gregorian, jalali]
+      - name: gamingCenterId
+        in: query
+        schema:
+          type: string
+      - name: customerId
+        in: query
+        schema:
+          type: string
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      - name: format
+        in: query
+        schema:
+          type: string
+          enum: [json, csv, xlsx]
+          default: json
+      responses:
+        '200':
+          description: Yearly report JSON or downloadable CSV/XLSX file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceMonthlyYearlyResponse'
+            text/csv:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/exports:
+    get:
+      operationId: runOrListPlatformFinanceExport
+      summary: Run synchronous CSV/XLSX/JSON finance export or list export jobs (?list=true)
+      description: Also accessible via /api/platform-admin/finance/exports.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: list
+        in: query
+        schema:
+          type: boolean
+      - name: reportType
+        in: query
+        schema:
+          type: string
+          enum: [OVERVIEW, GAMING_CENTERS, GAMING_CENTER_DETAIL, CUSTOMERS, CUSTOMER_DETAIL, COMMISSIONS, SETTLEMENTS, TRANSACTIONS, REFUNDS, MONTHLY, YEARLY]
+      - name: format
+        in: query
+        schema:
+          type: string
+          enum: [csv, xlsx, json]
+          default: csv
+      - name: from
+        in: query
+        schema:
+          type: string
+      - name: to
+        in: query
+        schema:
+          type: string
+      - name: currency
+        in: query
+        schema:
+          type: string
+          enum: [IRR, IRT]
+      responses:
+        '200':
+          description: Export file download or export jobs list
+          content:
+            text/csv:
+              schema:
+                type: string
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+    post:
+      operationId: createPlatformFinanceExportJob
+      summary: Create synchronous (<=2000 rows) or asynchronous BullMQ export job
+      description: Also accessible via /api/platform-admin/finance/exports.
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinanceExportCreateRequest'
+      responses:
+        '201':
+          description: Synchronous export completed and ready for download
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '202':
+          description: Asynchronous export job queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+  /platform-admin/finance/exports/jobs:
+    get:
+      operationId: listPlatformFinanceExportJobs
+      summary: List historical finance export jobs
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: List of finance export jobs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/exports/{id}:
+    get:
+      operationId: getPlatformFinanceExportJob
+      summary: Get finance export job metadata
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Export job details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /platform-admin/finance/exports/{id}/download:
+    get:
+      operationId: downloadPlatformFinanceExportJob
+      summary: Download generated CSV/XLSX/JSON export artifact
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Export file bytes
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /platform-admin/finance/legal-entities/{ownerType}/{ownerId}:
+    get:
+      operationId: getPlatformFinanceLegalEntity
+      summary: Get legal/tax identity profile (masked by default; unmasked requires SUPER_ADMIN)
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: ownerType
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [PLATFORM, GAMING_CENTER, CUSTOMER]
+      - name: ownerId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: includeUnmasked
+        in: query
+        schema:
+          type: boolean
+          default: false
+      responses:
+        '200':
+          description: Legal/tax profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    put:
+      operationId: upsertPlatformFinanceLegalEntity
+      summary: Create or update encrypted legal/tax profile for platform, center, or customer
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: ownerType
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [PLATFORM, GAMING_CENTER, CUSTOMER]
+      - name: ownerId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LegalTaxEntityUpsertRequest'
+      responses:
+        '200':
+          description: Saved legal/tax entity profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /platform-admin/finance/tax-rules:
+    get:
+      operationId: listPlatformFinanceTaxRules
+      summary: List versioned effective-dated tax rules
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: List of tax rules
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+    post:
+      operationId: createPlatformFinanceTaxRule
+      summary: Create a new version of a tax rule (requires explicit owner confirmation to apply)
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaxRuleCreateRequest'
+      responses:
+        '201':
+          description: Tax rule version created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/invoices:
+    post:
+      operationId: issuePlatformFinanceInvoice
+      summary: Issue immutable customer service invoice (on behalf of GamingCenter) or B2B commission invoice
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceIssueRequest'
+      responses:
+        '201':
+          description: Invoice issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /platform-admin/finance/invoices/{id}/credit-notes:
+    post:
+      operationId: issuePlatformFinanceCreditNote
+      summary: Issue immutable credit note against an existing invoice
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditNoteIssueRequest'
+      responses:
+        '201':
+          description: Credit note issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /platform-admin/finance/expenses:
+    post:
+      operationId: createPlatformFinanceExpense
+      summary: Record a platform operating expense and post balanced accounting journal entry
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlatformExpenseCreateRequest'
+      responses:
+        '201':
+          description: Platform expense recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/accounting/chart-of-accounts:
+    get:
+      operationId: getPlatformFinanceChartOfAccounts
+      summary: List standard Marketplace double-entry Chart of Accounts
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Chart of Accounts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/accounting/trial-balance:
+    get:
+      operationId: getPlatformFinanceTrialBalance
+      summary: Get double-entry Trial Balance across accounts
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: gamingCenterId
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Trial Balance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/accounting/journal-entries:
+    post:
+      operationId: createPlatformFinanceJournalAdjustment
+      summary: Post a balanced manual accounting adjustment journal entry
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualJournalEntryRequest'
+      responses:
+        '201':
+          description: Adjustment journal entry posted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /platform-admin/finance/accounting/journal-entries/{id}/reverse:
+    post:
+      operationId: reversePlatformFinanceJournalEntry
+      summary: Reverse an existing posted journal entry with an opposite balanced entry
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - reason
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Reversal journal entry posted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /platform-admin/finance/accounting/periods/{code}/close:
+    post:
+      operationId: closePlatformFinanceAccountingPeriod
+      summary: Close an accounting period (YYYY-MM) preventing further backdated postings
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+      responses:
+        '200':
+          description: Period closed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /platform-admin/finance/reconciliation/run:
+    post:
+      operationId: runPlatformFinanceReconciliation
+      summary: Execute comprehensive wallet, payment-to-ledger, refund, and trial-balance reconciliation
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReconciliationRunRequest'
+      responses:
+        '200':
+          description: Reconciliation run summary and detected discrepancies
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/reconciliation/runs:
+    get:
+      operationId: listPlatformFinanceReconciliationRuns
+      summary: List recent reconciliation runs and open payment discrepancy records
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Reconciliation runs and open discrepancies
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/finance/reservations/{id}/resolve-no-show:
+    post:
+      operationId: resolvePlatformFinanceNoShowReservation
+      summary: Resolve financial disposition of a NO_SHOW paid reservation
+      tags:
+      - PlatformFinance
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveNoShowRequest'
+      responses:
+        '200':
+          description: NO_SHOW reservation resolved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReportEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
 tags:
+- name: PlatformFinance
+  description: Platform Admin auditable financial, tax, invoice, double-entry accounting, reconciliation, and export endpoints (mounted at both /api/v1/platform-admin/finance and /api/platform-admin/finance)
 - name: Group Reservations
   description: Public and tenant group reservation and booking hold checkout operations
 - name: Calendar

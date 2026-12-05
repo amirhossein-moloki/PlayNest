@@ -1,5 +1,6 @@
 import {
   ReservationPaymentState,
+  PaymentMethod,
   PaymentProvider,
   PaymentStatus,
   Payment,
@@ -11,6 +12,7 @@ import {
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
 import { PaymentsRepo } from './payments.repo';
+import { LedgerRepo } from './ledger.repo';
 import { ReservationStateMachine } from '../reservation/reservation.state-machine';
 import { env } from '../../config/env';
 import { PaymentProviderFactory } from './providers';
@@ -20,6 +22,7 @@ import { prisma } from '../../config/prisma';
 import logger from '../../config/logger';
 import { RequestActor } from '../../types/express';
 import { eventEmitter, AppEvents } from '../../common/events/event-emitter';
+import { auditService } from '../audit/audit.station';
 
 const mapProviderEnum = (providerName: string): PaymentProvider => {
   const upper = providerName.toUpperCase();
@@ -732,9 +735,137 @@ const getPaymentStatus = async ({
   };
 };
 
+const recordManualPayment = async ({
+  gamingCenterId,
+  reservationId,
+  method,
+  amount,
+  bankReference,
+  referenceCode,
+  note,
+  idempotencyKey,
+  actor,
+}: {
+  gamingCenterId: string;
+  reservationId: string;
+  method: PaymentMethod;
+  amount?: number;
+  bankReference?: string;
+  referenceCode?: string;
+  note?: string;
+  idempotencyKey?: string | null;
+  actor: RequestActor;
+}) => {
+  if (method === PaymentMethod.ONLINE || method === PaymentMethod.WALLET) {
+    throw new AppError(
+      'Manual endpoint only records in-person/merchant-direct payment methods.',
+      httpStatus.BAD_REQUEST
+    );
+  }
+
+  if (idempotencyKey) {
+    const existing = await PaymentsRepo.findPaymentByIdempotencyKey(gamingCenterId, idempotencyKey);
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const result = await PaymentsRepo.transaction(async (tx) => {
+    const reservation = await tx.reservation.findFirst({
+      where: { id: reservationId, gamingCenterId },
+    });
+    if (!reservation) {
+      throw new AppError('Reservation not found.', httpStatus.NOT_FOUND);
+    }
+    if (reservation.paymentState === ReservationPaymentState.PAID) {
+      throw new AppError('Reservation is already paid.', httpStatus.CONFLICT);
+    }
+    if (
+      reservation.status === ReservationStatus.CANCELED ||
+      reservation.status === ReservationStatus.EXPIRED
+    ) {
+      throw new AppError('Canceled or expired reservation cannot be marked paid.', httpStatus.BAD_REQUEST);
+    }
+
+    const expectedPayable = resolveReservationPayableAmount(reservation);
+    const finalAmount = amount ?? expectedPayable;
+    if (!Number.isInteger(finalAmount) || finalAmount <= 0) {
+      throw new AppError('Manual payment amount must be a positive integer.', httpStatus.BAD_REQUEST);
+    }
+    if (expectedPayable > 0 && finalAmount !== expectedPayable) {
+      throw new AppError(
+        `Manual payment amount (${finalAmount}) must match reservation payable amount (${expectedPayable}).`,
+        httpStatus.BAD_REQUEST
+      );
+    }
+
+    const now = new Date();
+    const snapshotCurrency = (reservation.stationSnapshot as Record<string, unknown> | null)?.currency as
+      | string
+      | undefined;
+    const currency = snapshotCurrency || 'IRR';
+
+    const payment = await tx.payment.create({
+      data: {
+        gamingCenter: { connect: { id: gamingCenterId } },
+        reservation: { connect: { id: reservationId } },
+        amount: finalAmount,
+        walletAmount: 0,
+        currency,
+        provider: PaymentProvider.MANUAL,
+        method,
+        status: PaymentStatus.PAID,
+        paidAt: now,
+        bankReference: bankReference ?? null,
+        referenceCode: referenceCode || bankReference || `MANUAL-${reservationId.slice(-8).toUpperCase()}`,
+        recordedByUserId: actor.id,
+        idempotencyKey: idempotencyKey ?? null,
+        statusHistory: [{ status: PaymentStatus.PAID, at: now.toISOString(), by: actor.id, note: note ?? null }],
+      },
+    });
+
+    await tx.reservation.update({
+      where: { id: reservationId },
+      data: {
+        paymentState: ReservationPaymentState.PAID,
+        ...(reservation.status === ReservationStatus.PENDING
+          ? { status: ReservationStatus.CONFIRMED }
+          : {}),
+      },
+    });
+
+    await LedgerRepo.createCollectionEntry(tx, {
+      gamingCenterId,
+      paymentId: payment.id,
+      amount: finalAmount,
+      currency,
+      description: `Merchant-direct ${method} payment recorded for reservation ${reservationId}`,
+      metadata: {
+        merchantDirectCollection: true,
+        method,
+        bankReference: bankReference ?? null,
+        recordedByUserId: actor.id,
+      },
+    });
+
+    return payment;
+  });
+
+  await auditService.log(
+    gamingCenterId,
+    actor,
+    'MANUAL_PAYMENT_RECORDED',
+    { name: 'Payment', id: result.id },
+    { old: null, new: { reservationId, amount: result.amount, method, bankReference } }
+  );
+
+  return result;
+};
+
 export const PaymentsStation = {
   initiatePayment,
   verifyPayment,
   calculatePayment,
   getPaymentStatus,
+  recordManualPayment,
 };

@@ -12,6 +12,7 @@ import {
   UserRole,
   CancellationCategory,
   CancellationActor,
+  NoShowFinancialStatus,
 } from '@prisma/client';
 import { ReservationRepo } from './reservation.repo';
 import { PaymentsRepo } from '../payments/payments.repo';
@@ -27,6 +28,8 @@ import { auditService } from '../audit/audit.station';
 import { AppEvents, eventEmitter } from '../../common/events/event-emitter';
 import logger from '../../config/logger';
 import { env } from '../../config/env';
+import { prisma } from '../../config/prisma';
+import { queueCommissionCalculation } from '../../jobs/producers/commissionCalc.producer';
 import { invalidatePublicCacheByPrefix } from '../../common/utils/publicCache';
 import { ReservationStateMachine } from './reservation.state-machine';
 import { calculateBasePrice } from '../../common/utils/money';
@@ -571,10 +574,25 @@ export const reservationLifecycle = {
 
     eventEmitter.emit(AppEvents.RESERVATION_COMPLETED, { reservation: updatedReservation });
 
-    // Trigger commission calculation
-    await commissionsStation.calculateCommission(reservationId).catch((err) => {
-      console.error('Failed to calculate commission for reservation:', reservationId, err);
-    });
+    // Trigger commission calculation with durable retry fallback on error
+    try {
+      await commissionsStation.calculateCommission(reservationId);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logger.error({ msg: 'Failed to calculate commission for reservation', reservationId, err });
+      if (typeof prisma?.reservation?.update === 'function') {
+        await Promise.resolve(
+          prisma.reservation.update({
+            where: { id: reservationId },
+            data: {
+              commissionCalculationStatus: 'FAILED',
+              commissionCalculationError: errMsg.slice(0, 500),
+            },
+          })
+        ).catch(() => {});
+      }
+      await queueCommissionCalculation(reservationId, errMsg);
+    }
 
     void invalidatePublicCacheByPrefix(`public:avail:${gamingCenterId}:`);
 
@@ -602,10 +620,16 @@ export const reservationLifecycle = {
 
     ReservationStateMachine.validateTransition(reservation.status, ReservationStatus.NO_SHOW);
 
+    const noShowFinancialStatus =
+      reservation.paymentState === ReservationPaymentState.PAID
+        ? NoShowFinancialStatus.PENDING_POLICY_DECISION
+        : NoShowFinancialStatus.NO_PAYMENT;
+
     const updatedReservation = await ReservationRepo.transaction(async (tx) => {
       const updated = await ReservationRepo.updateReservation(reservationId, gamingCenterId, {
         status: ReservationStatus.NO_SHOW,
         noShowAt: now,
+        noShowFinancialStatus,
       }, tx);
 
       if (!updated) {
@@ -1146,7 +1170,24 @@ export const reservationLifecycle = {
         if (completed) {
           result.autoCompletedCount++;
           eventEmitter.emit(AppEvents.RESERVATION_COMPLETED, { reservation: completed });
-          await commissionsStation.calculateCommission(candidate.id).catch(() => {});
+          try {
+            await commissionsStation.calculateCommission(candidate.id);
+          } catch (commErr) {
+            const errMsg = commErr instanceof Error ? commErr.message : String(commErr);
+            logger.error({ msg: 'Auto-complete commission calculation failed', reservationId: candidate.id, commErr });
+            if (typeof prisma?.reservation?.update === 'function') {
+              await Promise.resolve(
+                prisma.reservation.update({
+                  where: { id: candidate.id },
+                  data: {
+                    commissionCalculationStatus: 'FAILED',
+                    commissionCalculationError: errMsg.slice(0, 500),
+                  },
+                })
+              ).catch(() => {});
+            }
+            await queueCommissionCalculation(candidate.id, errMsg);
+          }
         }
       } catch (error) {
         result.failedCount++;
@@ -1160,13 +1201,17 @@ export const reservationLifecycle = {
         status: ReservationStatus.CONFIRMED,
         endTime: { lte: now },
       },
-      select: { id: true, gamingCenterId: true, groupBookingId: true },
+      select: { id: true, gamingCenterId: true, groupBookingId: true, paymentState: true },
       take: batchSize,
       orderBy: { endTime: 'asc' },
     });
 
     for (const candidate of dueToNoShow) {
       try {
+        const noShowFinStatus =
+          candidate.paymentState === ReservationPaymentState.PAID
+            ? NoShowFinancialStatus.PENDING_POLICY_DECISION
+            : NoShowFinancialStatus.NO_PAYMENT;
         const marked = await ReservationRepo.transaction(async (tx) => {
           const updated = await tx.reservation.updateMany({
             where: {
@@ -1177,6 +1222,7 @@ export const reservationLifecycle = {
             data: {
               status: ReservationStatus.NO_SHOW,
               noShowAt: now,
+              noShowFinancialStatus: noShowFinStatus,
             },
           });
 

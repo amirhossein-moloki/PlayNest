@@ -1,6 +1,8 @@
 import {
   GamingCenterWalletTransactionType,
+  PayoutStatus,
   Prisma,
+  ReceivableStatus,
   SessionActorType,
   WithdrawalRequestStatus,
 } from '@prisma/client';
@@ -8,7 +10,9 @@ import httpStatus from 'http-status';
 import AppError from '../../common/errors/AppError';
 import logger from '../../config/logger';
 import { prisma } from '../../config/prisma';
+import { accountingService } from '../accounting/accounting.service';
 import { auditService } from '../audit/audit.station';
+import { maskBankDetails } from '../platform-finance/finance.security';
 import {
   GamingCenterWalletRepo,
   ListGamingCenterWithdrawalsFilters,
@@ -92,6 +96,8 @@ export const gamingCenterWalletStation = {
         grossAmount,
         commissionAmount,
         amount: netAmount,
+        walletDelta: netAmount,
+        reservedDelta: 0,
         currency,
         type: GamingCenterWalletTransactionType.RESERVATION_SETTLEMENT,
         reservationId: input.reservationId,
@@ -161,6 +167,7 @@ export const gamingCenterWalletStation = {
       );
     }
 
+    let shortfallReceivableId: string | null = null;
     if (shortfall > 0) {
       logger.error(
         {
@@ -170,8 +177,67 @@ export const gamingCenterWalletStation = {
           requestedReversal: settlementTx.amount,
           deductedAmount: deductible,
         },
-        'Gaming center settlement reversal shortfall requires manual recovery'
+        'Gaming center settlement reversal shortfall recorded as independent receivable'
       );
+
+      if (
+        typeof (tx as { gamingCenterReceivable?: { upsert?: unknown } })?.gamingCenterReceivable
+          ?.upsert === 'function'
+      ) {
+        const receivableIdemp = `shortfall:${reservationId}`;
+        const receivable = await tx.gamingCenterReceivable.upsert({
+          where: { idempotencyKey: receivableIdemp },
+          update: {},
+          create: {
+            gamingCenterId: settlementTx.gamingCenterId,
+            reservationId,
+            sourceType: 'SETTLEMENT_REVERSAL_SHORTFALL',
+            sourceRefId: settlementTx.id,
+            originalAmount: BigInt(shortfall),
+            settledAmount: BigInt(0),
+            remainingAmount: BigInt(shortfall),
+            currency: settlementTx.currency || 'IRR',
+            status: ReceivableStatus.OPEN,
+            reason:
+              reason ||
+              `بدهی ناشی از برگشت تسویه رزرو ${reservationId} پس از برداشت موجودی توسط گیم‌نت`,
+            idempotencyKey: receivableIdemp,
+            metadata: {
+              requestedReversal: settlementTx.amount,
+              deductedAmount: deductible,
+              shortfallAmount: shortfall,
+            },
+          },
+        });
+        shortfallReceivableId = receivable?.id ?? null;
+        if (receivable?.id) {
+          await accountingService.postShortfallReceivable(
+            {
+              receivableId: receivable.id,
+              gamingCenterId: settlementTx.gamingCenterId,
+              amount: shortfall,
+              currency: settlementTx.currency || 'IRR',
+              reservationId,
+            },
+            tx
+          );
+        }
+      }
+
+      if (typeof auditService?.recordLog === 'function') {
+        await auditService.recordLog({
+          gamingCenterId: settlementTx.gamingCenterId,
+          action: 'SETTLEMENT_REVERSAL_SHORTFALL_RECEIVABLE',
+          entity: 'GamingCenterReceivable',
+          entityId: shortfallReceivableId || reservationId,
+          newData: {
+            reservationId,
+            requestedReversal: settlementTx.amount,
+            deductedAmount: deductible,
+            shortfallAmount: shortfall,
+          },
+        });
+      }
     }
 
     return GamingCenterWalletRepo.createWalletTransaction(
@@ -180,6 +246,8 @@ export const gamingCenterWalletStation = {
         grossAmount: -settlementTx.grossAmount,
         commissionAmount: -settlementTx.commissionAmount,
         amount: -deductible,
+        walletDelta: -deductible,
+        reservedDelta: 0,
         currency: settlementTx.currency || 'IRR',
         type: GamingCenterWalletTransactionType.SETTLEMENT_REVERSAL,
         reservationId,
@@ -190,6 +258,7 @@ export const gamingCenterWalletStation = {
           requestedReversal: settlementTx.amount,
           deductedAmount: deductible,
           shortfallAmount: shortfall,
+          ...(shortfallReceivableId ? { shortfallReceivableId } : {}),
           requiresManualRecovery: shortfall > 0,
         },
       },
@@ -328,6 +397,8 @@ export const gamingCenterWalletStation = {
           grossAmount: 0,
           commissionAmount: 0,
           amount: -amount,
+          walletDelta: 0,
+          reservedDelta: amount,
           currency: 'IRR',
           type: GamingCenterWalletTransactionType.WITHDRAWAL_HOLD,
           withdrawalRequestId: createdWithdrawal.id,
@@ -597,6 +668,8 @@ export const gamingCenterWalletStation = {
           grossAmount: 0,
           commissionAmount: 0,
           amount: withdrawal.amount,
+          walletDelta: 0,
+          reservedDelta: -withdrawal.amount,
           currency: withdrawal.currency || 'IRR',
           type: GamingCenterWalletTransactionType.WITHDRAWAL_REFUND,
           withdrawalRequestId: withdrawal.id,
@@ -669,6 +742,15 @@ export const gamingCenterWalletStation = {
           );
         }
 
+        const effectivePaymentRef = (paymentReference || withdrawal.paymentReference || '').trim();
+        if (!effectivePaymentRef) {
+          throw new AppError(
+            'A valid bank paymentReference is required to mark a gaming center withdrawal as PAID.',
+            httpStatus.BAD_REQUEST,
+            { code: 'PAYMENT_REFERENCE_REQUIRED' }
+          );
+        }
+
         const gc = await GamingCenterWalletRepo.findGamingCenterForUpdate(
           withdrawal.gamingCenterId,
           tx
@@ -700,11 +782,13 @@ export const gamingCenterWalletStation = {
             grossAmount: 0,
             commissionAmount: 0,
             amount: -withdrawal.amount,
+            walletDelta: -withdrawal.amount,
+            reservedDelta: -withdrawal.amount,
             currency: withdrawal.currency || 'IRR',
             type: GamingCenterWalletTransactionType.WITHDRAWAL_PAID,
             withdrawalRequestId: withdrawal.id,
             idempotencyKey: `withdrawal_paid:${withdrawal.id}`,
-            note: `واریز موفق مبلغ برداشت شماره ${withdrawal.id}. شناسه پیگیری: ${paymentReference || 'ثبت‌نشده'}`,
+            note: `واریز موفق مبلغ برداشت شماره ${withdrawal.id}. شناسه پیگیری: ${effectivePaymentRef}`,
           },
           tx
         );
@@ -714,19 +798,68 @@ export const gamingCenterWalletStation = {
           {
             status: WithdrawalRequestStatus.PAID,
             paidAt: now,
-            paymentReference: paymentReference || withdrawal.paymentReference,
+            paymentReference: effectivePaymentRef,
             reviewerAdmin: { connect: { id: adminId } },
             ...(note ? { note: withdrawal.note ? `${withdrawal.note}\n${note}` : note } : {}),
           },
           tx
         );
 
+        if (typeof (tx as { payout?: { create?: unknown } })?.payout?.create === 'function') {
+          const masked = maskBankDetails(withdrawal.bankDetails);
+          await tx.payout.create({
+            data: {
+              recipientType: 'GAMING_CENTER',
+              gamingCenterId: withdrawal.gamingCenterId,
+              gcWithdrawalRequestId: withdrawal.id,
+              amount: BigInt(withdrawal.amount),
+              currency: withdrawal.currency || 'IRR',
+              status: PayoutStatus.PAID,
+              destinationIbanMasked:
+                (masked?.shebaMasked as string | undefined) ||
+                (masked?.ibanMasked as string | undefined) ||
+                null,
+              bankReference: effectivePaymentRef,
+              approvedByAdminId: adminId,
+              paidAt: now,
+            },
+          });
+        }
+
+        await accountingService.postGamingCenterWithdrawalPaid(
+          {
+            withdrawalId: withdrawal.id,
+            gamingCenterId: withdrawal.gamingCenterId,
+            amount: withdrawal.amount,
+            currency: withdrawal.currency || 'IRR',
+            paidAt: now,
+            paymentReference: effectivePaymentRef,
+          },
+          tx
+        );
+
+        if (typeof auditService?.recordLog === 'function') {
+          await auditService.recordLog({
+            platformAdminId: adminId,
+            gamingCenterId: withdrawal.gamingCenterId,
+            action: 'GAMING_CENTER_WITHDRAWAL_PAID',
+            entity: 'GamingCenterWithdrawalRequest',
+            entityId: withdrawal.id,
+            oldData: { status: withdrawal.status },
+            newData: {
+              status: WithdrawalRequestStatus.PAID,
+              amount: withdrawal.amount,
+              paymentReference: effectivePaymentRef,
+            },
+          });
+        }
+
         logger.info({
           msg: 'Gaming center withdrawal marked as PAID',
           withdrawalId,
           adminId,
           gamingCenterId: withdrawal.gamingCenterId,
-          paymentReference,
+          paymentReference: effectivePaymentRef,
           amount: withdrawal.amount,
         });
 
@@ -769,6 +902,8 @@ export const gamingCenterWalletStation = {
             grossAmount: 0,
             commissionAmount: 0,
             amount: withdrawal.amount,
+            walletDelta: 0,
+            reservedDelta: -withdrawal.amount,
             currency: withdrawal.currency || 'IRR',
             type: GamingCenterWalletTransactionType.WITHDRAWAL_REFUND,
             withdrawalRequestId: withdrawal.id,

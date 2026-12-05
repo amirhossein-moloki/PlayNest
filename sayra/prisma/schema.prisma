@@ -66,6 +66,9 @@ enum PaymentMethod {
   GIFT_CARD
   MEMBERSHIP
   WALLET
+  POS
+  CARD_TO_CARD
+  MANUAL
 }
 
 enum PaymentStatus {
@@ -292,6 +295,7 @@ enum WalletTransactionType {
   WITHDRAWAL_HOLD
   WITHDRAWAL_REFUND
   WITHDRAWAL_PAID
+  HOLD_RELEASE
 }
 
 enum WithdrawalRequestStatus {
@@ -675,6 +679,14 @@ model GamingCenter {
   walletTransactions GamingCenterWalletTransaction[]
   withdrawalRequests GamingCenterWithdrawalRequest[]
 
+  // Financial, Tax & Accounting Infrastructure
+  legalTaxEntity         LegalTaxEntity?
+  gamingCenterReceivables GamingCenterReceivable[]
+  invoicesIssuedOnBehalf Invoice[]               @relation("InvoiceIssuedOnBehalf")
+  settlementBatches      SettlementBatch[]
+  payouts                Payout[]
+  journalEntries         JournalEntry[]
+
   @@index([verificationStatus])
   @@index([isActive, verificationStatus, createdAt(sort: Desc)])
   @@index([updatedAt, id])
@@ -793,6 +805,12 @@ model CustomerAccount {
   updatedAt       DateTime        @updatedAt
   Ticket          Ticket[]
   waitlistEntries WaitlistEntry[]
+
+  legalTaxEntity         LegalTaxEntity?
+  invoices               Invoice[]               @relation("InvoiceCustomer")
+  refunds                Refund[]                @relation("RefundCustomer")
+  payouts                Payout[]
+  journalEntries         JournalEntry[]
 
   @@index([phone])
   @@index([updatedAt, id])
@@ -1755,6 +1773,19 @@ model Reservation {
   completedAt DateTime? @db.Timestamptz(6)
   noShowAt    DateTime? @db.Timestamptz(6)
 
+  // Historical Commission Policy Snapshot & Financial Reliability Fields
+  appliedCommissionPolicyId        String?
+  appliedCommissionPolicyVersion   Int?
+  appliedCommissionType            CommissionType?
+  appliedCommissionPercentBps      Int?
+  appliedCommissionFixedAmount     Int?
+  appliedCommissionMinimumFeeAmount Int?
+  commissionSnapshotAt             DateTime?              @db.Timestamptz(6)
+  commissionCalculationStatus      String?
+  commissionCalculationError       String?                @db.Text
+  noShowFinancialStatus            NoShowFinancialStatus?
+  serviceDate                      DateTime?              @db.Timestamptz(6)
+
   payments           Payment[]
   ratings            Rating[]
   earning            Earning?
@@ -1764,6 +1795,10 @@ model Reservation {
   proposals          ReservationTimeProposal[]
   history            ReservationHistory[]
   extraControllers   ReservationExtraController[]
+  refunds            Refund[]
+  invoices           Invoice[]
+  receivables        GamingCenterReceivable[]
+  settlementItems    SettlementItem[]
 
   groupBookingId String?
   groupBooking   GroupBooking? @relation(fields: [groupBookingId], references: [id], onDelete: SetNull)
@@ -1784,6 +1819,8 @@ model Reservation {
   @@index([customerAccountId, startTime])
   @@index([customerProfileId, startTime])
   @@index([gamingCenterId, paymentState, startTime])
+  @@index([status, paymentState, completedAt])
+  @@index([gamingCenterId, status, completedAt])
   @@index([groupBookingId])
   @@index([status, expiresAt])
   @@index([status, confirmationExpiresAt])
@@ -2269,6 +2306,15 @@ model Payment {
 
   walletAmount Int @default(0)
 
+  // Refund, PSP fee, reconciliation & walk-in collector tracking
+  refundedAmount       Int                   @default(0)
+  gatewayFeeAmount     Int                   @default(0)
+  refundedAt           DateTime?             @db.Timestamptz(6)
+  bankReference        String?
+  reconciliationStatus ReconciliationStatus?
+  statusHistory        Json?
+  recordedByUserId     String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -2282,6 +2328,8 @@ model Payment {
   @@index([reservationId, paidAt])
   @@index([groupBookingId, paidAt])
   @@index([status, paidAt])
+  @@index([provider, status, paidAt])
+  @@index([method, status, paidAt])
   @@index([gamingCenterId, status, paidAt])
   @@index([gamingCenterId, createdAt])
   @@index([updatedAt, id])
@@ -2309,7 +2357,13 @@ model WalletTransaction {
   walletCharge   WalletCharge? @relation(fields: [walletChargeId], references: [id])
 
   note String?
-  idempotencyKey String?
+  idempotencyKey String? @unique
+
+  walletDelta          Int?
+  reservedDelta        Int?
+  balanceAfter         Int?
+  reservedBalanceAfter Int?
+  metadata             Json?
 
   createdAt DateTime @default(now())
 
@@ -2318,7 +2372,6 @@ model WalletTransaction {
   @@index([reservationId])
   @@index([reservationId, type])
   @@index([paymentId])
-  @@index([idempotencyKey])
   @@index([withdrawalRequestId])
   @@index([walletChargeId])
 }
@@ -2371,6 +2424,9 @@ model WithdrawalRequest {
   paymentReference  String?
   bankDetails       Json?
   note              String?                 @db.Text
+  bankTransferFee   Int                     @default(0)
+  receiptUrl        String?
+  settlementBatchId String?
 
   reviewerAdminId   String?
   reviewerAdmin     PlatformAdmin?          @relation("WithdrawalReviewer", fields: [reviewerAdminId], references: [id])
@@ -2382,6 +2438,7 @@ model WithdrawalRequest {
   cancelledAt       DateTime?               @db.Timestamptz(6)
 
   walletTransactions WalletTransaction[]
+  payouts            Payout[]
 
   createdAt         DateTime                @default(now()) @db.Timestamptz(6)
   updatedAt         DateTime                @updatedAt @db.Timestamptz(6)
@@ -2398,6 +2455,8 @@ enum GamingCenterWalletTransactionType {
   WITHDRAWAL_REFUND
   WITHDRAWAL_PAID
   MANUAL_ADJUSTMENT
+  HOLD_RELEASE
+  RECEIVABLE_OFFSET
 }
 
 model GamingCenterWithdrawalRequest {
@@ -2416,6 +2475,9 @@ model GamingCenterWithdrawalRequest {
   paymentReference  String?
   bankDetails       Json?
   note              String?                 @db.Text
+  bankTransferFee   Int                     @default(0)
+  receiptUrl        String?
+  settlementBatchId String?
 
   reviewerAdminId   String?
   reviewerAdmin     PlatformAdmin?          @relation("GamingCenterWithdrawalReviewer", fields: [reviewerAdminId], references: [id], onDelete: SetNull)
@@ -2427,6 +2489,7 @@ model GamingCenterWithdrawalRequest {
   cancelledAt       DateTime?               @db.Timestamptz(6)
 
   walletTransactions GamingCenterWalletTransaction[]
+  payouts            Payout[]
 
   createdAt         DateTime                @default(now()) @db.Timestamptz(6)
   updatedAt         DateTime                @updatedAt @db.Timestamptz(6)
@@ -2447,6 +2510,11 @@ model GamingCenterWalletTransaction {
   amount              Int
   currency            String                          @default("IRR")
   type                GamingCenterWalletTransactionType
+
+  walletDelta          Int?
+  reservedDelta        Int?
+  balanceAfter         Int?
+  reservedBalanceAfter Int?
 
   reservationId       String?
   reservation         Reservation?                    @relation(fields: [reservationId], references: [id], onDelete: SetNull)
@@ -2529,6 +2597,9 @@ model CommissionPolicy {
   // Optional minimum fee
   minimumFeeAmount Int?
 
+  version       Int      @default(1)
+  effectiveFrom DateTime @default(now()) @db.Timestamptz(6)
+
   isActive Boolean @default(true)
 
   createdAt DateTime @default(now())
@@ -2557,6 +2628,17 @@ model Earning {
   percentBps  Int?
   fixedAmount Int?
 
+  policyId                 String?
+  policyVersion            Int?
+  policySource             String?
+  grossBaseAmount          Int?
+  discountAmount           Int                    @default(0)
+  discountFundingSource    DiscountFundingSource?
+  originalCommissionAmount Int?
+  adjustedCommissionAmount Int?
+  reversedAmount           Int                    @default(0)
+  reversedAt               DateTime?              @db.Timestamptz(6)
+
   // final commission amount
   commissionAmount Int
 
@@ -2572,6 +2654,7 @@ model Earning {
 
   payments EarningPayment[]
   gamingCenterWalletTransactions GamingCenterWalletTransaction[]
+  settlementItems                SettlementItem[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -2656,8 +2739,9 @@ model PlatformAdmin {
   email    String? @unique
 
   passwordHash String
-  isActive     Boolean   @default(true)
-  isSuperuser  Boolean   @default(true)
+  isActive     Boolean          @default(true)
+  isSuperuser  Boolean          @default(true)
+  financeRole  FinanceAdminRole @default(SUPER_ADMIN)
   lastLogin    DateTime?
 
   // Mandatory TOTP Two-Factor Authentication fields
@@ -2687,6 +2771,16 @@ model PlatformAdmin {
   createdShortLinkCampaigns ShortLinkCampaign[]
   shortLinkChangeLogs       ShortLinkChangeLog[]
   shortLinkDomainRules      ShortLinkDomainRule[]
+
+  // Finance / Accounting / Reporting relations
+  verifiedLegalTaxEntities    LegalTaxEntity[]          @relation("LegalTaxEntityVerifier")
+  approvedSettlementBatches   SettlementBatch[]         @relation("SettlementBatchApprover")
+  approvedPayouts             Payout[]                  @relation("PayoutApprover")
+  financeExportJobs           FinanceExportJob[]        @relation("FinanceExportRequester")
+  createdPlatformExpenses     PlatformExpense[]         @relation("PlatformExpenseCreator")
+  reconciliationRuns          ReconciliationRun[]       @relation("ReconciliationRunStarter")
+  createdAccountingAdjustments AccountingAdjustment[]   @relation("AccountingAdjustmentCreator")
+  closedAccountingPeriods     AccountingPeriod[]        @relation("AccountingPeriodCloser")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -3146,6 +3240,18 @@ model Refund {
   idempotencyKey   String?
   rawPayload       Json?
 
+  refundMethod             RefundMethod      @default(GATEWAY)
+  destinationType          String?
+  destinationReference     String?
+  customerAccountId        String?
+  customerAccount          CustomerAccount?  @relation("RefundCustomer", fields: [customerAccountId], references: [id], onDelete: SetNull)
+  reservationId            String?
+  reservation              Reservation?      @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+  bankReference            String?
+  reversedCommissionAmount Int               @default(0)
+  shortfallReceivableId    String?
+  refundedAt               DateTime?         @db.Timestamptz(6)
+
   requestedById String?
 
   processedAt DateTime? @db.Timestamptz(6)
@@ -3159,6 +3265,9 @@ model Refund {
   @@index([paymentId, status])
   @@index([gamingCenterId, status, createdAt])
   @@index([providerRefundId])
+  @@index([reservationId])
+  @@index([customerAccountId])
+  @@index([refundMethod, status])
   @@index([updatedAt, id])
 }
 
@@ -3204,10 +3313,14 @@ model ReconciliationRecord {
   status  ReconciliationStatus
   details Json?
 
+  reconciliationRunId String?
+  reconciliationRun   ReconciliationRun? @relation(fields: [reconciliationRunId], references: [id], onDelete: SetNull)
+
   reconciledAt DateTime @default(now())
 
   @@index([gamingCenterId, status, reconciledAt])
   @@index([paymentId])
+  @@index([reconciliationRunId])
 }
 
 model WaitlistEntry {
@@ -3860,4 +3973,838 @@ model ShortLinkDomainRule {
 
   @@index([ruleType, isActive])
   @@index([createdByAdminId])
+}
+
+
+// ============================================================================
+// Financial, Tax, Accounting & Reporting Infrastructure
+// ============================================================================
+
+enum LegalEntityType {
+  INDIVIDUAL
+  LEGAL_ENTITY
+  UNKNOWN
+}
+
+enum TaxRegistrationStatus {
+  UNKNOWN
+  PENDING_VERIFICATION
+  NOT_REGISTERED
+  REGISTERED
+  EXEMPT
+  SUSPENDED
+}
+
+enum VatApplicabilityStatus {
+  UNKNOWN
+  PENDING_VERIFICATION
+  TAXABLE
+  EXEMPT
+  ZERO_RATED
+}
+
+enum ChartAccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+enum AccountNormalBalance {
+  DEBIT
+  CREDIT
+}
+
+enum JournalEntryStatus {
+  POSTED
+  REVERSED
+}
+
+enum AccountingPeriodStatus {
+  OPEN
+  SOFT_CLOSED
+  CLOSED
+}
+
+enum InvoiceType {
+  CUSTOMER_SERVICE
+  COMMISSION_B2B
+  CREDIT_NOTE
+  DEBIT_NOTE
+  CORRECTION
+  CANCELLATION
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  CORRECTED
+  CANCELED
+  VOID
+}
+
+enum EInvoiceOutboxStatus {
+  PENDING
+  READY
+  SENT
+  ACCEPTED
+  REJECTED
+  FAILED
+  NOT_APPLICABLE
+}
+
+enum RefundMethod {
+  GATEWAY
+  WALLET
+  BANK_TRANSFER
+  MANUAL
+}
+
+enum SettlementBatchStatus {
+  DRAFT
+  APPROVED
+  PROCESSING
+  PARTIALLY_PAID
+  PAID
+  FAILED
+  CANCELED
+}
+
+enum PayoutStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+  REVERSED
+}
+
+enum ReceivableStatus {
+  OPEN
+  PARTIALLY_SETTLED
+  SETTLED
+  WRITTEN_OFF
+  DISPUTED
+}
+
+enum PlatformExpenseCategory {
+  GATEWAY_FEE
+  BANK_TRANSFER_FEE
+  SMS_NOTIFICATION
+  INFRASTRUCTURE
+  MARKETING_SUBSIDY
+  MARKETING_AD
+  PAYROLL
+  LEGAL_ACCOUNTING
+  TAX_DUTY
+  OFFICE_OPERATIONS
+  OTHER
+}
+
+enum PlatformExpenseStatus {
+  DRAFT
+  APPROVED
+  PAID
+  VOID
+}
+
+enum ReconciliationRunStatus {
+  RUNNING
+  COMPLETED
+  COMPLETED_WITH_DISCREPANCIES
+  FAILED
+}
+
+enum FinanceExportFormat {
+  CSV
+  XLSX
+  JSON
+}
+
+enum FinanceExportStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  EXPIRED
+}
+
+enum FinanceReportScope {
+  PLATFORM
+  GAMING_CENTER
+  CUSTOMER
+}
+
+enum NoShowFinancialStatus {
+  PENDING_POLICY_DECISION
+  SETTLED_TO_CENTER
+  REFUNDED_TO_CUSTOMER
+  SPLIT_PENALTY
+  NO_PAYMENT
+}
+
+enum FinanceAdminRole {
+  SUPER_ADMIN
+  FINANCE_ADMIN
+  FINANCE_AUDITOR
+  FINANCE_VIEWER
+}
+
+model LegalTaxEntity {
+  id String @id @default(cuid())
+
+  ownerType String // PLATFORM | GAMING_CENTER | CUSTOMER
+  ownerId   String
+
+  gamingCenterId    String?          @unique
+  gamingCenter      GamingCenter?    @relation(fields: [gamingCenterId], references: [id], onDelete: Cascade)
+  customerAccountId String?          @unique
+  customerAccount   CustomerAccount? @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+
+  entityType LegalEntityType @default(UNKNOWN)
+  legalName  String?
+  tradeName  String?
+
+  nationalIdEncrypted String?
+  nationalIdMasked    String?
+  nationalIdHash      String?
+
+  economicCodeEncrypted String?
+  economicCodeMasked    String?
+  economicCodeHash      String?
+
+  registrationNumber String?
+  legalAddress       String?
+  postalCode         String?
+  contactPhone       String?
+
+  taxRegistrationStatus TaxRegistrationStatus  @default(UNKNOWN)
+  vatStatus             VatApplicabilityStatus @default(UNKNOWN)
+
+  taxFileNumberEncrypted String?
+  taxFileNumberMasked    String?
+  taxOfficeCode          String?
+  taxAgencyContractUniqueId String?
+
+  verifiedBankIbanEncrypted String?
+  verifiedBankIbanMasked    String?
+  verifiedBankAccountHolder String?
+  verifiedBankName          String?
+
+  validFrom DateTime? @db.Timestamptz(6)
+  validTo   DateTime? @db.Timestamptz(6)
+
+  verifiedAt        DateTime?      @db.Timestamptz(6)
+  verifiedByAdminId String?
+  verifiedByAdmin   PlatformAdmin? @relation("LegalTaxEntityVerifier", fields: [verifiedByAdminId], references: [id], onDelete: SetNull)
+
+  supportingDocuments Json?
+  metadata            Json?
+
+  taxProfiles         TaxProfile[]
+  sellerInvoices      Invoice[]       @relation("InvoiceSellerEntity")
+  buyerInvoices       Invoice[]       @relation("InvoiceBuyerEntity")
+  invoiceSequences    InvoiceSequence[]
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([ownerType, ownerId])
+  @@index([ownerType, taxRegistrationStatus])
+  @@index([nationalIdHash])
+  @@index([economicCodeHash])
+}
+
+model TaxProfile {
+  id String @id @default(cuid())
+
+  legalTaxEntityId String
+  legalTaxEntity   LegalTaxEntity @relation(fields: [legalTaxEntityId], references: [id], onDelete: Cascade)
+
+  taxRegistrationStatus TaxRegistrationStatus  @default(UNKNOWN)
+  vatStatus             VatApplicabilityStatus @default(UNKNOWN)
+  isConfirmedByOwner    Boolean                @default(false)
+  defaultTaxRateBps     Int?
+  effectiveFrom         DateTime               @db.Timestamptz(6)
+  effectiveTo           DateTime?              @db.Timestamptz(6)
+  notes                 String?                @db.Text
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([legalTaxEntityId, effectiveFrom])
+}
+
+model TaxRule {
+  id String @id @default(cuid())
+
+  code        String
+  name        String
+  appliesTo   String // SERVICE | COMMISSION | ADVERTISEMENT | ALL
+  rateBps     Int? // Null until confirmed by business owner
+  isExempt    Boolean @default(false)
+  isConfirmedByOwner Boolean @default(false)
+
+  effectiveFrom DateTime  @db.Timestamptz(6)
+  effectiveTo   DateTime? @db.Timestamptz(6)
+  version       Int       @default(1)
+  isActive      Boolean   @default(true)
+  legalBasisNote String?  @db.Text
+
+  taxCalculations TaxCalculation[]
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([code, version])
+  @@index([appliesTo, isActive, effectiveFrom])
+}
+
+model TaxCalculation {
+  id String @id @default(cuid())
+
+  invoiceId String?
+  invoice   Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  taxRuleId String?
+  taxRule   TaxRule? @relation(fields: [taxRuleId], references: [id], onDelete: SetNull)
+
+  sourceType         String // INVOICE | RESERVATION | EARNING
+  sourceId           String
+  taxableAmount      BigInt
+  exemptAmount       BigInt @default(0)
+  appliedRateBps     Int?
+  taxAmount          BigInt?
+  determinationStatus String // CONFIRMED | UNKNOWN_PENDING_TAX_PROFILE | EXEMPT
+  currency           String @default("IRR")
+  calculatedAt       DateTime @default(now()) @db.Timestamptz(6)
+  metadata           Json?
+
+  @@index([sourceType, sourceId])
+  @@index([invoiceId])
+}
+
+model InvoiceSequence {
+  id String @id @default(cuid())
+
+  legalTaxEntityId String?
+  legalTaxEntity   LegalTaxEntity? @relation(fields: [legalTaxEntityId], references: [id], onDelete: SetNull)
+
+  issuerScope  String // GAMING_CENTER:<id> | PLATFORM
+  invoiceType  InvoiceType
+  fiscalYear   Int
+  prefix       String
+  lastNumber   Int @default(0)
+
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([issuerScope, invoiceType, fiscalYear])
+}
+
+model Invoice {
+  id String @id @default(cuid())
+
+  invoiceNumber String      @unique
+  fiscalYear    Int
+  sequenceNo    Int
+  invoiceType   InvoiceType
+  status        InvoiceStatus @default(DRAFT)
+
+  sellerEntityId String?
+  sellerEntity   LegalTaxEntity? @relation("InvoiceSellerEntity", fields: [sellerEntityId], references: [id], onDelete: SetNull)
+
+  buyerEntityId String?
+  buyerEntity   LegalTaxEntity? @relation("InvoiceBuyerEntity", fields: [buyerEntityId], references: [id], onDelete: SetNull)
+
+  issuedOnBehalfOfGamingCenterId String?
+  issuedOnBehalfOfGamingCenter   GamingCenter? @relation("InvoiceIssuedOnBehalf", fields: [issuedOnBehalfOfGamingCenterId], references: [id], onDelete: SetNull)
+
+  customerAccountId String?
+  customerAccount   CustomerAccount? @relation("InvoiceCustomer", fields: [customerAccountId], references: [id], onDelete: SetNull)
+
+  reservationId String?
+  reservation   Reservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+  earningId     String?
+  paymentId     String?
+
+  originalInvoiceId String?
+  originalInvoice   Invoice?  @relation("InvoiceCorrections", fields: [originalInvoiceId], references: [id], onDelete: SetNull)
+  correctionInvoices Invoice[] @relation("InvoiceCorrections")
+
+  sellerSnapshot Json
+  buyerSnapshot  Json
+  snapshotHash   String
+
+  subtotalBeforeDiscount BigInt
+  discountAmount         BigInt @default(0)
+  taxableAmount          BigInt @default(0)
+  exemptAmount           BigInt @default(0)
+  taxRateBps             Int?
+  taxAmount              BigInt?
+  totalAmount            BigInt
+  currency               String @default("IRR")
+  taxDeterminationStatus String @default("UNKNOWN_PENDING_TAX_PROFILE")
+
+  issuedAt   DateTime? @db.Timestamptz(6)
+  canceledAt DateTime? @db.Timestamptz(6)
+  notes      String?   @db.Text
+  metadata   Json?
+
+  lines           InvoiceLine[]
+  taxCalculations TaxCalculation[]
+  creditNotes     CreditNote[]     @relation("OriginalInvoiceCreditNotes")
+  issuedCreditNote CreditNote?     @relation("CreditNoteInvoice")
+  eInvoiceOutbox  EInvoiceOutbox?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([issuedOnBehalfOfGamingCenterId, fiscalYear, issuedAt])
+  @@index([customerAccountId, issuedAt])
+  @@index([reservationId])
+  @@index([status, invoiceType])
+}
+
+model InvoiceLine {
+  id String @id @default(cuid())
+
+  invoiceId String
+  invoice   Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  lineNumber    Int
+  itemCode      String?
+  title         String
+  quantity      Int     @default(1)
+  unitPrice     BigInt
+  discountAmount BigInt @default(0)
+  taxableAmount BigInt  @default(0)
+  exemptAmount  BigInt  @default(0)
+  taxRateBps    Int?
+  taxAmount     BigInt?
+  lineTotal     BigInt
+
+  @@index([invoiceId, lineNumber])
+}
+
+model CreditNote {
+  id String @id @default(cuid())
+
+  creditNoteNumber String @unique
+  invoiceId        String
+  invoice          Invoice @relation("OriginalInvoiceCreditNotes", fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  creditInvoiceId  String?  @unique
+  creditInvoice    Invoice? @relation("CreditNoteInvoice", fields: [creditInvoiceId], references: [id], onDelete: SetNull)
+
+  refundId String?
+  reason   String
+  amount   BigInt
+  taxAmount BigInt?
+  currency String   @default("IRR")
+  issuedAt DateTime @default(now()) @db.Timestamptz(6)
+  issuedByAdminId String?
+  metadata Json?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([invoiceId])
+}
+
+model EInvoiceOutbox {
+  id String @id @default(cuid())
+
+  invoiceId String  @unique
+  invoice   Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  status            EInvoiceOutboxStatus @default(NOT_APPLICABLE)
+  externalTaxId     String?
+  externalRefId     String?
+  payload           Json?
+  attemptCount      Int       @default(0)
+  lastError         String?   @db.Text
+  lastAttemptAt     DateTime? @db.Timestamptz(6)
+  confirmedAt       DateTime? @db.Timestamptz(6)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([status, updatedAt])
+}
+
+model ChartOfAccount {
+  id String @id @default(cuid())
+
+  code          String               @unique
+  name          String
+  persianName   String?
+  type          ChartAccountType
+  normalBalance AccountNormalBalance
+  isSystem      Boolean              @default(true)
+  isActive      Boolean              @default(true)
+  description   String?
+
+  journalLines JournalLine[]
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([type, isActive])
+}
+
+model AccountingPeriod {
+  id String @id @default(cuid())
+
+  code            String                 @unique // e.g. "2026-12"
+  year            Int
+  month           Int
+  calendar        String                 @default("gregorian")
+  startDate       DateTime               @db.Timestamptz(6)
+  endDate         DateTime               @db.Timestamptz(6)
+  status          AccountingPeriodStatus @default(OPEN)
+  closedAt        DateTime?              @db.Timestamptz(6)
+  closedByAdminId String?
+  closedByAdmin   PlatformAdmin?         @relation("AccountingPeriodCloser", fields: [closedByAdminId], references: [id], onDelete: SetNull)
+  note            String?                @db.Text
+
+  journalEntries JournalEntry[]
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([status, startDate])
+}
+
+model JournalEntry {
+  id String @id @default(cuid())
+
+  entryNumber    BigInt             @unique @default(autoincrement())
+  entryDate      DateTime           @db.Timestamptz(6)
+  periodCode     String
+  periodId       String?
+  period         AccountingPeriod?  @relation(fields: [periodId], references: [id], onDelete: SetNull)
+
+  status         JournalEntryStatus @default(POSTED)
+  sourceType     String // WALLET_CHARGE | RESERVATION_PAYMENT | RESERVATION_COMPLETE | REFUND | WITHDRAWAL_PAID | SHORTFALL | PLATFORM_EXPENSE | ADJUSTMENT | BACKFILL
+  sourceId       String
+
+  gamingCenterId    String?
+  gamingCenter      GamingCenter?    @relation(fields: [gamingCenterId], references: [id], onDelete: SetNull)
+  customerAccountId String?
+  customerAccount   CustomerAccount? @relation(fields: [customerAccountId], references: [id], onDelete: SetNull)
+
+  idempotencyKey String        @unique
+  description    String
+  reversalOfId   String?       @unique
+  reversalOf     JournalEntry? @relation("JournalEntryReversal", fields: [reversalOfId], references: [id], onDelete: SetNull)
+  reversedBy     JournalEntry? @relation("JournalEntryReversal")
+
+  createdByAdminId String?
+  metadata         Json?
+
+  lines       JournalLine[]
+  adjustments AccountingAdjustment[]
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([sourceType, sourceId])
+  @@index([gamingCenterId, entryDate])
+  @@index([customerAccountId, entryDate])
+  @@index([periodCode, entryDate])
+}
+
+model JournalLine {
+  id String @id @default(cuid())
+
+  journalEntryId String
+  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  accountId String
+  account   ChartOfAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  gamingCenterId    String?
+  customerAccountId String?
+
+  debit       BigInt  @default(0)
+  credit      BigInt  @default(0)
+  currency    String  @default("IRR")
+  description String?
+
+  @@index([journalEntryId])
+  @@index([accountId, gamingCenterId])
+  @@index([accountId, customerAccountId])
+}
+
+model AccountingAdjustment {
+  id String @id @default(cuid())
+
+  journalEntryId String
+  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  reason           String
+  supportingDocUrl String?
+  createdByAdminId String?
+  createdByAdmin   PlatformAdmin? @relation("AccountingAdjustmentCreator", fields: [createdByAdminId], references: [id], onDelete: SetNull)
+  metadata         Json?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([journalEntryId])
+}
+
+model PlatformExpense {
+  id String @id @default(cuid())
+
+  category          PlatformExpenseCategory
+  amount            BigInt
+  taxAmount         BigInt                @default(0)
+  totalAmount       BigInt
+  currency          String                @default("IRR")
+  expenseDate       DateTime              @db.Timestamptz(6)
+  status            PlatformExpenseStatus @default(APPROVED)
+
+  payerName         String?
+  payeeName         String?
+  invoiceNumber     String?
+  paymentMethod     PaymentMethod?
+  paymentReference  String?
+  costCenter        String?
+  attachmentUrl     String?
+  description       String?               @db.Text
+  journalEntryId    String?
+
+  createdByAdminId  String?
+  createdByAdmin    PlatformAdmin?        @relation("PlatformExpenseCreator", fields: [createdByAdminId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([category, expenseDate])
+  @@index([status, expenseDate])
+}
+
+model SettlementBatch {
+  id String @id @default(cuid())
+
+  batchCode      String                @unique
+  gamingCenterId String?
+  gamingCenter   GamingCenter?         @relation(fields: [gamingCenterId], references: [id], onDelete: SetNull)
+
+  periodStart DateTime              @db.Timestamptz(6)
+  periodEnd   DateTime              @db.Timestamptz(6)
+  status      SettlementBatchStatus @default(DRAFT)
+
+  grossSalesTotal   BigInt @default(0)
+  commissionTotal   BigInt @default(0)
+  netPayableTotal   BigInt @default(0)
+  receivableOffset  BigInt @default(0)
+  finalPayoutAmount BigInt @default(0)
+  paidAmount        BigInt @default(0)
+  currency          String @default("IRR")
+
+  approvedByAdminId String?
+  approvedByAdmin   PlatformAdmin? @relation("SettlementBatchApprover", fields: [approvedByAdminId], references: [id], onDelete: SetNull)
+  approvedAt        DateTime?      @db.Timestamptz(6)
+  paidAt            DateTime?      @db.Timestamptz(6)
+  notes             String?        @db.Text
+
+  items   SettlementItem[]
+  payouts Payout[]
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([gamingCenterId, periodStart, periodEnd])
+  @@index([status, createdAt])
+}
+
+model SettlementItem {
+  id String @id @default(cuid())
+
+  batchId String
+  batch   SettlementBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  reservationId String?
+  reservation   Reservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+
+  earningId String?
+  earning   Earning? @relation(fields: [earningId], references: [id], onDelete: SetNull)
+
+  grossAmount      BigInt
+  commissionAmount BigInt
+  netAmount        BigInt
+  currency         String @default("IRR")
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([batchId])
+  @@index([reservationId])
+  @@index([earningId])
+}
+
+model Payout {
+  id String @id @default(cuid())
+
+  settlementBatchId String?
+  settlementBatch   SettlementBatch? @relation(fields: [settlementBatchId], references: [id], onDelete: SetNull)
+
+  recipientType String // GAMING_CENTER | CUSTOMER
+  gamingCenterId String?
+  gamingCenter   GamingCenter? @relation(fields: [gamingCenterId], references: [id], onDelete: SetNull)
+
+  customerAccountId String?
+  customerAccount   CustomerAccount? @relation(fields: [customerAccountId], references: [id], onDelete: SetNull)
+
+  gcWithdrawalRequestId       String?
+  gcWithdrawalRequest         GamingCenterWithdrawalRequest? @relation(fields: [gcWithdrawalRequestId], references: [id], onDelete: SetNull)
+  customerWithdrawalRequestId String?
+  customerWithdrawalRequest   WithdrawalRequest?             @relation(fields: [customerWithdrawalRequestId], references: [id], onDelete: SetNull)
+
+  amount           BigInt
+  bankTransferFee  BigInt       @default(0)
+  currency         String       @default("IRR")
+  status           PayoutStatus @default(PENDING)
+
+  destinationIbanMasked String?
+  bankReference         String?
+  receiptUrl            String?
+  approvedByAdminId     String?
+  approvedByAdmin       PlatformAdmin? @relation("PayoutApprover", fields: [approvedByAdminId], references: [id], onDelete: SetNull)
+
+  paidAt        DateTime? @db.Timestamptz(6)
+  failureReason String?
+  metadata      Json?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([gamingCenterId, status, paidAt])
+  @@index([customerAccountId, status, paidAt])
+  @@index([bankReference])
+  @@index([gcWithdrawalRequestId])
+  @@index([customerWithdrawalRequestId])
+}
+
+model GamingCenterReceivable {
+  id String @id @default(cuid())
+
+  gamingCenterId String
+  gamingCenter   GamingCenter @relation(fields: [gamingCenterId], references: [id], onDelete: Restrict)
+
+  reservationId String?
+  reservation   Reservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+
+  sourceType         String // SETTLEMENT_REVERSAL_SHORTFALL | MANUAL_ADJUSTMENT | PENALTY
+  sourceRefId        String?
+  originalAmount     BigInt
+  settledAmount      BigInt           @default(0)
+  remainingAmount    BigInt
+  currency           String           @default("IRR")
+  status             ReceivableStatus @default(OPEN)
+  dueAt              DateTime?        @db.Timestamptz(6)
+  reason             String
+  idempotencyKey     String?          @unique
+  metadata           Json?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([gamingCenterId, status, createdAt])
+  @@index([reservationId])
+}
+
+model BankStatement {
+  id String @id @default(cuid())
+
+  accountCode      String
+  bankName         String
+  ibanMasked       String?
+  periodStart      DateTime @db.Timestamptz(6)
+  periodEnd        DateTime @db.Timestamptz(6)
+  openingBalance   BigInt   @default(0)
+  closingBalance   BigInt   @default(0)
+  currency         String   @default("IRR")
+  importedByAdminId String?
+  sourceFileHash   String?
+
+  lines BankStatementLine[]
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([periodStart, periodEnd])
+}
+
+model BankStatementLine {
+  id String @id @default(cuid())
+
+  bankStatementId String
+  bankStatement   BankStatement @relation(fields: [bankStatementId], references: [id], onDelete: Cascade)
+
+  transactionDate DateTime @db.Timestamptz(6)
+  direction       String // INFLOW | OUTFLOW
+  amount          BigInt
+  reference       String?
+  description     String?
+  matchedEntityType String?
+  matchedEntityId   String?
+  reconciled        Boolean @default(false)
+
+  @@index([bankStatementId, transactionDate])
+  @@index([reference])
+}
+
+model ReconciliationRun {
+  id String @id @default(cuid())
+
+  scope          String // FULL_PLATFORM | GAMING_CENTER | PAYMENTS_ONLY | WALLETS_ONLY
+  gamingCenterId String?
+  status         ReconciliationRunStatus @default(RUNNING)
+  periodStart    DateTime?               @db.Timestamptz(6)
+  periodEnd      DateTime?               @db.Timestamptz(6)
+
+  checkedCount     Int  @default(0)
+  matchedCount     Int  @default(0)
+  discrepancyCount Int  @default(0)
+  summary          Json?
+
+  startedByAdminId String?
+  startedByAdmin   PlatformAdmin? @relation("ReconciliationRunStarter", fields: [startedByAdminId], references: [id], onDelete: SetNull)
+
+  startedAt   DateTime  @default(now()) @db.Timestamptz(6)
+  completedAt DateTime? @db.Timestamptz(6)
+
+  records ReconciliationRecord[]
+
+  @@index([status, startedAt])
+}
+
+model FinanceExportJob {
+  id String @id @default(cuid())
+
+  reportType       String // OVERVIEW | GAMING_CENTERS | GAMING_CENTER_DETAIL | CUSTOMERS | CUSTOMER_DETAIL | COMMISSIONS | SETTLEMENTS | TRANSACTIONS | REFUNDS | MONTHLY | YEARLY
+  format           FinanceExportFormat
+  status           FinanceExportStatus @default(PENDING)
+  filters          Json
+  timezone         String              @default("Asia/Tehran")
+  currency         String              @default("IRR")
+  reportVersion    String              @default("1.0.0")
+
+  rowCount         Int?
+  filePath         String?
+  fileName         String?
+  fileSizeBytes    Int?
+  checksumSha256   String?
+  errorMessage     String?             @db.Text
+
+  requestedByAdminId String
+  requestedByAdmin   PlatformAdmin     @relation("FinanceExportRequester", fields: [requestedByAdminId], references: [id], onDelete: Restrict)
+
+  startedAt   DateTime? @db.Timestamptz(6)
+  completedAt DateTime? @db.Timestamptz(6)
+  expiresAt   DateTime? @db.Timestamptz(6)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([requestedByAdminId, createdAt])
+  @@index([status, createdAt])
 }

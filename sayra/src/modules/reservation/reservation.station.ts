@@ -398,6 +398,7 @@ export const reservationStation = {
         : ReservationPaymentState.PAID;
       const isWalletPayment = false;
 
+      const policySnapshot = await resolveEffectiveCommissionPolicy(gamingCenterId, tx).catch(() => null);
       const reservation = await ReservationRepo.createReservation({
         gamingCenterId,
         stationId,
@@ -407,6 +408,18 @@ export const reservationStation = {
         createdByUserId,
         startTime,
         endTime,
+        serviceDate: startTime,
+        ...(policySnapshot
+          ? {
+              appliedCommissionPolicyId: policySnapshot.id ?? null,
+              appliedCommissionPolicyVersion: policySnapshot.version ?? 1,
+              appliedCommissionType: policySnapshot.type,
+              appliedCommissionPercentBps: policySnapshot.percentBps,
+              appliedCommissionFixedAmount: policySnapshot.fixedAmount,
+              appliedCommissionMinimumFeeAmount: policySnapshot.minimumFeeAmount,
+              commissionSnapshotAt: new Date(),
+            }
+          : {}),
         note,
         status: ReservationStatus.CONFIRMED,
         paymentState: initialPaymentState,
@@ -740,6 +753,7 @@ export const reservationStation = {
           : null;
         const expiresAt = confirmationExpiresAt;
 
+        const policySnapshot = await resolveEffectiveCommissionPolicy(gamingCenter.id, tx).catch(() => null);
         const reservation = await ReservationRepo.createReservation({
           gamingCenterId: gamingCenter.id,
           stationId: station.id,
@@ -749,6 +763,18 @@ export const reservationStation = {
           createdByUserId: staff.id,
           startTime,
           endTime,
+          serviceDate: startTime,
+          ...(policySnapshot
+            ? {
+                appliedCommissionPolicyId: policySnapshot.id ?? null,
+                appliedCommissionPolicyVersion: policySnapshot.version ?? 1,
+                appliedCommissionType: policySnapshot.type,
+                appliedCommissionPercentBps: policySnapshot.percentBps,
+                appliedCommissionFixedAmount: policySnapshot.fixedAmount,
+                appliedCommissionMinimumFeeAmount: policySnapshot.minimumFeeAmount,
+                commissionSnapshotAt: new Date(),
+              }
+            : {}),
           note: input.note,
           status: initialStatus,
           paymentState: initialPaymentState,

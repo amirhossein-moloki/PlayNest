@@ -6,6 +6,8 @@ import {
   ReservationStatus,
   PaymentMethod,
   PaymentProvider,
+  RefundMethod,
+  RefundStatus,
   WalletTransactionType,
   CancellationCategory,
   CancellationActor,
@@ -21,6 +23,7 @@ import { walletService } from '../wallet/wallet.station';
 import { getAvailableWalletBalance } from '../wallet/wallet-access.guard';
 import { discountsStation } from '../discounts/discounts.station';
 import { resolveReservationPayableAmount } from './payment-calculation';
+import { accountingService } from '../accounting/accounting.service';
 
 type Tx = Prisma.TransactionClient;
 
@@ -430,12 +433,14 @@ const createFullWalletPayment = async ({
       data: {
         customerAccountId,
         amount: -amount,
+        walletDelta: -amount,
+        reservedDelta: 0,
         currency,
         type: WalletTransactionType.RESERVATION_PAYMENT,
         ...(isGroup ? {} : { reservationId }),
         paymentId: payment.id,
         note: `پرداخت کامل هزینه رزرو ${reservationId} از طریق کیف پول`,
-        idempotencyKey: idempotencyKey ? `wallet_debit:${idempotencyKey}` : undefined,
+        idempotencyKey: idempotencyKey ? `wallet_debit:${idempotencyKey}` : `wallet_debit_pay:${payment.id}`,
       },
     });
 
@@ -482,6 +487,19 @@ const createFullWalletPayment = async ({
       currency,
       description: `Wallet payment collection for reservation ${reservationId}`,
     });
+
+    await accountingService.postReservationPayment(
+      {
+        paymentId: payment.id,
+        gamingCenterId,
+        customerAccountId,
+        totalAmount: amount,
+        walletAmount: amount,
+        currency,
+        paidAt: payment.paidAt ?? new Date(),
+      },
+      tx
+    );
 
     await redeemDiscountsForPaidTarget(
       tx,
@@ -595,12 +613,14 @@ const createPartialPayment = async ({
       data: {
         customerAccountId,
         amount: -walletContribution,
+        walletDelta: -walletContribution,
+        reservedDelta: 0,
         currency,
         type: WalletTransactionType.RESERVATION_PAYMENT,
         ...(isGroup ? {} : { reservationId }),
         paymentId: payment.id,
         note: `پرداخت سهم کیف پول برای رزرو ${reservationId}`,
-        idempotencyKey: idempotencyKey ? `wallet_debit:${idempotencyKey}` : undefined,
+        idempotencyKey: idempotencyKey ? `wallet_debit:${idempotencyKey}` : `wallet_debit_pay:${payment.id}`,
       },
     });
 
@@ -704,14 +724,21 @@ const handleSuccessfulPayment = async (tx: Tx, paymentId: string, refId?: string
           { paymentId, groupBookingId: payment.groupBookingId, status: group.status },
           `Payment succeeded for ${group.status} group booking. Refunded to customer wallet.`
         );
+        const now = new Date();
         const updatedPayment = await tx.payment.update({
           where: { id: paymentId },
           data: {
-            status: PaymentStatus.PAID,
-            paidAt: new Date(),
+            status: PaymentStatus.REFUNDED,
+            paidAt: now,
+            refundedAt: now,
+            refundedAmount: payment.amount,
             referenceCode: refId || payment.referenceCode,
             failureReason: `Paid after group booking ${group.status.toLowerCase()}; refunded to wallet`,
           },
+        });
+        await tx.groupBooking.update({
+          where: { id: payment.groupBookingId },
+          data: { paymentState: ReservationPaymentState.REFUNDED },
         });
         await LedgerRepo.createCollectionEntry(tx, {
           gamingCenterId: payment.gamingCenterId,
@@ -720,6 +747,18 @@ const handleSuccessfulPayment = async (tx: Tx, paymentId: string, refId?: string
           currency: payment.currency,
           description: `Payment collection for ${payment.id} (Group booking ${group.status.toLowerCase()})`,
         });
+        await accountingService.postReservationPayment(
+          {
+            paymentId: payment.id,
+            gamingCenterId: payment.gamingCenterId,
+            customerAccountId: group.customerAccountId,
+            totalAmount: payment.amount,
+            walletAmount: payment.walletAmount || 0,
+            currency: payment.currency,
+            paidAt: now,
+          },
+          tx
+        );
         if (group.customerAccountId) {
           await tx.customerAccount.update({
             where: { id: group.customerAccountId },
@@ -729,12 +768,64 @@ const handleSuccessfulPayment = async (tx: Tx, paymentId: string, refId?: string
             data: {
               customerAccountId: group.customerAccountId,
               amount: payment.amount,
+              walletDelta: payment.amount,
+              reservedDelta: 0,
               currency: payment.currency,
               type: WalletTransactionType.REFUND,
               paymentId: payment.id,
+              idempotencyKey: `group_cancel_refund:${payment.id}`,
               note: `استرداد پرداخت رزرو گروهی لغو شده ${group.id} به کیف پول`,
             },
           });
+          if (typeof (tx as { refund?: { upsert?: unknown } })?.refund?.upsert === 'function') {
+            const refundRec = await tx.refund.upsert({
+              where: {
+                refund_idempotency_key: {
+                  gamingCenterId: payment.gamingCenterId,
+                  idempotencyKey: `group-cancel-wallet-refund:${payment.id}`,
+                },
+              },
+              update: {},
+              create: {
+                gamingCenterId: payment.gamingCenterId,
+                paymentId: payment.id,
+                customerAccountId: group.customerAccountId,
+                amount: payment.amount,
+                currency: payment.currency,
+                status: RefundStatus.SUCCESSFUL,
+                refundMethod: RefundMethod.WALLET,
+                destinationType: 'CUSTOMER_WALLET',
+                destinationReference: group.customerAccountId,
+                reason: `Paid after group booking ${group.status.toLowerCase()}; refunded to wallet`,
+                idempotencyKey: `group-cancel-wallet-refund:${payment.id}`,
+                processedAt: now,
+                refundedAt: now,
+              },
+            });
+            if (typeof LedgerRepo?.createRefundEntry === 'function') {
+              await LedgerRepo.createRefundEntry(tx, {
+                gamingCenterId: payment.gamingCenterId,
+                paymentId: payment.id,
+                refundId: refundRec.id,
+                amount: payment.amount,
+                currency: payment.currency,
+                description: `Group booking ${group.id} late callback wallet refund`,
+              });
+            }
+            await accountingService.postRefund(
+              {
+                refundId: refundRec.id,
+                gamingCenterId: payment.gamingCenterId,
+                customerAccountId: group.customerAccountId,
+                amount: payment.amount,
+                toCustomerWallet: true,
+                wasSettledToCenter: false,
+                currency: payment.currency,
+                processedAt: now,
+              },
+              tx
+            );
+          }
         }
         return updatedPayment;
       }
@@ -781,6 +872,19 @@ const handleSuccessfulPayment = async (tx: Tx, paymentId: string, refId?: string
         currency: payment.currency,
         description: `Payment collection for group booking ${payment.groupBookingId}`,
       });
+
+      await accountingService.postReservationPayment(
+        {
+          paymentId: payment.id,
+          gamingCenterId: payment.gamingCenterId,
+          customerAccountId: group.customerAccountId,
+          totalAmount: payment.amount,
+          walletAmount: payment.walletAmount || 0,
+          currency: payment.currency,
+          paidAt: updatedPayment.paidAt ?? new Date(),
+        },
+        tx
+      );
 
       await redeemDiscountsForPaidTarget(tx, { groupBookingId: payment.groupBookingId });
 
@@ -879,6 +983,19 @@ const handleSuccessfulPayment = async (tx: Tx, paymentId: string, refId?: string
     currency: payment.currency,
     description: `Payment collection for reservation ${payment.reservationId}`,
   });
+
+  await accountingService.postReservationPayment(
+    {
+      paymentId: payment.id,
+      gamingCenterId: payment.gamingCenterId,
+      customerAccountId: payment.reservation.customerAccountId,
+      totalAmount: totalCollectedAmount,
+      walletAmount: payment.walletAmount || 0,
+      currency: payment.currency,
+      paidAt: updatedPayment.paidAt ?? new Date(),
+    },
+    tx
+  );
 
   await redeemDiscountsForPaidTarget(tx, { reservationId: payment.reservationId! });
 

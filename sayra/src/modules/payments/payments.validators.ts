@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LedgerEntryType } from '@prisma/client';
+import { LedgerEntryType, PaymentMethod, RefundMethod } from '@prisma/client';
 import { idSchema } from '../../common/validators/common.validators';
 
 export const InitPaymentValidators = z.object({
@@ -44,6 +44,28 @@ export const GetPaymentStatusValidators = z.object({
   }),
 });
 
+export const RecordManualPaymentValidators = z.object({
+  params: z.object({
+    gamingCenterId: idSchema('Invalid gamingCenterId'),
+    reservationId: idSchema('Invalid reservationId'),
+  }),
+  body: z.object({
+    method: z.enum([
+      PaymentMethod.CASH,
+      PaymentMethod.CARD,
+      PaymentMethod.POS,
+      PaymentMethod.CARD_TO_CARD,
+      PaymentMethod.MANUAL,
+      PaymentMethod.GIFT_CARD,
+      PaymentMethod.MEMBERSHIP,
+    ]),
+    amount: z.number().int().positive('Amount must be a positive integer').optional(),
+    bankReference: z.string().trim().max(120).optional(),
+    referenceCode: z.string().trim().max(120).optional(),
+    note: z.string().trim().max(500).optional(),
+  }),
+});
+
 export const RequestRefundValidators = z.object({
   params: z.object({
     gamingCenterId: idSchema('Invalid gamingCenterId'),
@@ -54,6 +76,8 @@ export const RequestRefundValidators = z.object({
     currency: z.string().min(1, 'Currency is required'),
     reason: z.string().max(500).optional(),
     provider: z.string().optional(),
+    refundMethod: z.nativeEnum(RefundMethod).optional(),
+    bankReference: z.string().trim().max(120).optional(),
   }),
 });
 

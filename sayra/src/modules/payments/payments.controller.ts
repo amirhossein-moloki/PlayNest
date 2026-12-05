@@ -67,7 +67,7 @@ const getPaymentStatus = async (req: AppRequest, res: Response) => {
 
 const requestRefund = async (req: AppRequest, res: Response) => {
   const { gamingCenterId, paymentId } = req.params;
-  const { amount, currency, reason, provider } = req.body;
+  const { amount, currency, reason, provider, refundMethod, bankReference } = req.body;
   const idempotencyKey = req.header('Idempotency-Key');
   const requestedById = req.actor?.id;
 
@@ -80,6 +80,28 @@ const requestRefund = async (req: AppRequest, res: Response) => {
     idempotencyKey: idempotencyKey ?? undefined,
     requestedById,
     providerName: provider,
+    refundMethod,
+    bankReference,
+  });
+
+  res.created(result);
+};
+
+const recordManualPayment = async (req: AppRequest, res: Response) => {
+  const { gamingCenterId, reservationId } = req.params;
+  const { method, amount, bankReference, referenceCode, note } = req.body;
+  const idempotencyKey = req.header('Idempotency-Key');
+
+  const result = await PaymentsStation.recordManualPayment({
+    gamingCenterId: gamingCenterId!,
+    reservationId,
+    method,
+    amount,
+    bankReference,
+    referenceCode,
+    note,
+    idempotencyKey: idempotencyKey ?? null,
+    actor: req.actor,
   });
 
   res.created(result);
@@ -145,6 +167,7 @@ export const PaymentsController = {
   calculatePayment,
   verifyPayment,
   getPaymentStatus,
+  recordManualPayment,
   requestRefund,
   getRefundStatus,
   listRefunds,

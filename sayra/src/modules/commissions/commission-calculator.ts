@@ -24,8 +24,20 @@ export interface EffectiveCommissionPolicy {
   maxPercentBps: number;
   applyToOnlineOnly: boolean;
   minimumFeeAmount: number | null;
+  version?: number;
+  policySource?: 'RESERVATION_SNAPSHOT' | 'GAMING_CENTER_POLICY' | 'PLATFORM_DEFAULT';
   isActive: boolean;
   isPlatformDefault: boolean;
+}
+
+export interface ReservationPolicySnapshotLike {
+  gamingCenterId: string;
+  appliedCommissionPolicyId?: string | null;
+  appliedCommissionPolicyVersion?: number | null;
+  appliedCommissionType?: CommissionType | null;
+  appliedCommissionPercentBps?: number | null;
+  appliedCommissionFixedAmount?: number | null;
+  appliedCommissionMinimumFeeAmount?: number | null;
 }
 
 export async function resolveEffectiveCommissionPolicy(
@@ -39,6 +51,8 @@ export async function resolveEffectiveCommissionPolicy(
     }
     return {
       ...policy,
+      version: (policy as { version?: number }).version ?? 1,
+      policySource: 'GAMING_CENTER_POLICY',
       isPlatformDefault: false,
     };
   }
@@ -63,9 +77,42 @@ export async function resolveEffectiveCommissionPolicy(
     maxPercentBps: 10000,
     applyToOnlineOnly: true,
     minimumFeeAmount: null,
+    version: 1,
+    policySource: 'PLATFORM_DEFAULT',
     isActive: true,
     isPlatformDefault: true,
   };
+}
+
+/**
+ * Resolves the authoritative commission policy for a reservation:
+ * prefers the immutable policy snapshot captured at booking creation time,
+ * falling back to current policy only for legacy reservations without snapshot fields.
+ */
+export async function resolveReservationCommissionPolicy(
+  reservation: ReservationPolicySnapshotLike,
+  tx?: Prisma.TransactionClient
+): Promise<EffectiveCommissionPolicy | null> {
+  const current = await resolveEffectiveCommissionPolicy(reservation.gamingCenterId, tx);
+  if (reservation.appliedCommissionType) {
+    return {
+      id: reservation.appliedCommissionPolicyId ?? current?.id,
+      gamingCenterId: reservation.gamingCenterId,
+      type: reservation.appliedCommissionType,
+      percentBps: reservation.appliedCommissionPercentBps ?? null,
+      fixedAmount: reservation.appliedCommissionFixedAmount ?? null,
+      currency: current?.currency ?? 'IRR',
+      monthlyTarget: current?.monthlyTarget ?? null,
+      maxPercentBps: current?.maxPercentBps ?? 10000,
+      applyToOnlineOnly: current?.applyToOnlineOnly ?? true,
+      minimumFeeAmount: reservation.appliedCommissionMinimumFeeAmount ?? null,
+      version: reservation.appliedCommissionPolicyVersion ?? 1,
+      policySource: 'RESERVATION_SNAPSHOT',
+      isActive: true,
+      isPlatformDefault: !reservation.appliedCommissionPolicyId,
+    };
+  }
+  return current;
 }
 
 export async function evaluateMonthlyTarget(

@@ -1,9 +1,12 @@
-import { Prisma, WithdrawalRequestStatus, WalletTransactionType } from '@prisma/client';
+import { Prisma, WithdrawalRequestStatus, WalletTransactionType, PayoutStatus } from '@prisma/client';
 import { WithdrawalRepo, ListWithdrawalRequestsFilters } from './withdrawal.repo';
 import { prisma } from '../../config/prisma';
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
 import logger from '../../config/logger';
+import { auditService } from '../audit/audit.station';
+import { accountingService } from '../accounting/accounting.service';
+import { maskBankDetails } from '../platform-finance/finance.security';
 import {
   formatCurrencyAmount,
   getRecipientPreferredLanguage,
@@ -155,9 +158,12 @@ export const WithdrawalStation = {
         {
           customerAccountId,
           amount: -amount,
+          walletDelta: 0,
+          reservedDelta: amount,
           currency: 'IRR',
           type: WalletTransactionType.WITHDRAWAL_HOLD,
           withdrawalRequestId: withdrawal.id,
+          idempotencyKey: `withdrawal_hold:${withdrawal.id}`,
           note: `رزرو موجودی جهت درخواست برداشت شماره ${withdrawal.id}`,
         },
         tx
@@ -311,9 +317,12 @@ export const WithdrawalStation = {
         {
           customerAccountId: withdrawal.customerAccountId,
           amount: withdrawal.amount,
+          walletDelta: 0,
+          reservedDelta: -withdrawal.amount,
           currency: 'IRR',
           type: WalletTransactionType.WITHDRAWAL_REFUND,
           withdrawalRequestId: withdrawal.id,
+          idempotencyKey: `withdrawal_reject_refund:${withdrawal.id}`,
           note: `بازگشت مبلغ برداشت ردشده شماره ${withdrawal.id}. علت: ${reason}`,
         },
         tx
@@ -450,6 +459,15 @@ export const WithdrawalStation = {
           );
         }
 
+        const effectivePaymentRef = (paymentReference || withdrawal.paymentReference || '').trim();
+        if (!effectivePaymentRef) {
+          throw new AppError(
+            'A valid bank paymentReference is required to mark a withdrawal as PAID.',
+            httpStatus.BAD_REQUEST,
+            { code: 'PAYMENT_REFERENCE_REQUIRED' }
+          );
+        }
+
         // Lock customer account and verify sufficient balances before debiting
         const account = await WithdrawalRepo.findCustomerAccountForUpdate(withdrawal.customerAccountId, tx);
         if (
@@ -475,10 +493,13 @@ export const WithdrawalStation = {
           {
             customerAccountId: withdrawal.customerAccountId,
             amount: -withdrawal.amount,
+            walletDelta: -withdrawal.amount,
+            reservedDelta: -withdrawal.amount,
             currency: 'IRR',
             type: WalletTransactionType.WITHDRAWAL_PAID,
             withdrawalRequestId: withdrawal.id,
-            note: `واریز موفق مبلغ برداشت شماره ${withdrawal.id}. شناسه پیگیری: ${paymentReference || 'ثبت‌نشده'}`,
+            idempotencyKey: `withdrawal_paid:${withdrawal.id}`,
+            note: `واریز موفق مبلغ برداشت شماره ${withdrawal.id}. شناسه پیگیری: ${effectivePaymentRef}`,
           },
           tx
         );
@@ -488,12 +509,59 @@ export const WithdrawalStation = {
           {
             status: WithdrawalRequestStatus.PAID,
             paidAt: now,
-            paymentReference: paymentReference || withdrawal.paymentReference,
+            paymentReference: effectivePaymentRef,
             reviewerAdmin: { connect: { id: adminId } },
             ...(note ? { note: withdrawal.note ? `${withdrawal.note}\n${note}` : note } : {}),
           },
           tx
         );
+
+        if (typeof (tx as { payout?: { create?: unknown } })?.payout?.create === 'function') {
+          const masked = maskBankDetails(withdrawal.bankDetails);
+          await tx.payout.create({
+            data: {
+              recipientType: 'CUSTOMER',
+              customerAccountId: withdrawal.customerAccountId,
+              customerWithdrawalRequestId: withdrawal.id,
+              amount: BigInt(withdrawal.amount),
+              currency: withdrawal.currency || 'IRR',
+              status: PayoutStatus.PAID,
+              destinationIbanMasked:
+                (masked?.shebaMasked as string | undefined) ||
+                (masked?.ibanMasked as string | undefined) ||
+                null,
+              bankReference: effectivePaymentRef,
+              approvedByAdminId: adminId,
+              paidAt: now,
+            },
+          });
+        }
+
+        await accountingService.postCustomerWithdrawalPaid(
+          {
+            withdrawalId: withdrawal.id,
+            customerAccountId: withdrawal.customerAccountId,
+            amount: withdrawal.amount,
+            currency: withdrawal.currency || 'IRR',
+            paidAt: now,
+            paymentReference: effectivePaymentRef,
+          },
+          tx
+        );
+
+        await auditService.recordLog({
+          platformAdminId: adminId,
+          customerId: withdrawal.customerAccountId,
+          action: 'CUSTOMER_WITHDRAWAL_PAID',
+          entity: 'WithdrawalRequest',
+          entityId: withdrawal.id,
+          oldData: { status: withdrawal.status },
+          newData: {
+            status: WithdrawalRequestStatus.PAID,
+            amount: withdrawal.amount,
+            paymentReference: effectivePaymentRef,
+          },
+        });
 
         const paidLang = getRecipientPreferredLanguage((withdrawal as { customerAccount?: unknown }).customerAccount);
         const paidNotif = renderLocalizedNotification(
@@ -565,9 +633,12 @@ export const WithdrawalStation = {
           {
             customerAccountId: withdrawal.customerAccountId,
             amount: withdrawal.amount,
+            walletDelta: 0,
+            reservedDelta: -withdrawal.amount,
             currency: 'IRR',
             type: WalletTransactionType.WITHDRAWAL_REFUND,
             withdrawalRequestId: withdrawal.id,
+            idempotencyKey: `withdrawal_failed_refund:${withdrawal.id}`,
             note: `بازگشت وجه به علت خطای واریز برای درخواست برداشت شماره ${withdrawal.id}`,
           },
           tx

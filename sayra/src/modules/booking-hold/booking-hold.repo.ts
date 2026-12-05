@@ -8,6 +8,7 @@ import {
   ReservationSource,
 } from '@prisma/client';
 import { prisma } from '../../config/prisma';
+import { resolveEffectiveCommissionPolicy } from '../commissions/commission-calculator';
 import { generateUniqueCheckInCode } from '../reservation/reservation.code';
 
 export const BookingHoldRepo = {
@@ -446,6 +447,7 @@ export const BookingHoldRepo = {
     });
 
     // 2. Create Reservations for each item
+    const policySnapshot = await resolveEffectiveCommissionPolicy(hold.gamingCenterId, tx).catch(() => null);
     const createdReservationIds: string[] = [];
     for (const item of hold.items) {
       const checkInCode = await generateUniqueCheckInCode(hold.gamingCenterId, tx);
@@ -473,6 +475,18 @@ export const BookingHoldRepo = {
           groupBookingId: groupBooking.id,
           startTime: hold.startTime,
           endTime: hold.endTime,
+          serviceDate: hold.startTime,
+          ...(policySnapshot
+            ? {
+                appliedCommissionPolicyId: policySnapshot.id ?? null,
+                appliedCommissionPolicyVersion: policySnapshot.version ?? 1,
+                appliedCommissionType: policySnapshot.type,
+                appliedCommissionPercentBps: policySnapshot.percentBps,
+                appliedCommissionFixedAmount: policySnapshot.fixedAmount,
+                appliedCommissionMinimumFeeAmount: policySnapshot.minimumFeeAmount,
+                commissionSnapshotAt: new Date(),
+              }
+            : {}),
           totalHours,
           totalPrice: item.price,
           originalAmount: itemOrig,

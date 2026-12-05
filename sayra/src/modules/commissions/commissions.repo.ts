@@ -65,10 +65,15 @@ export const CommissionsRepo = {
   },
 
   async upsertPolicy(gamingCenterId: string, data: Prisma.CommissionPolicyCreateInput) {
+    const updateData: Prisma.CommissionPolicyUpdateInput = {
+      ...data,
+      version: { increment: 1 },
+      effectiveFrom: new Date(),
+    };
     return prisma.commissionPolicy.upsert({
       where: { gamingCenterId },
       create: data,
-      update: data,
+      update: updateData,
     });
   },
 

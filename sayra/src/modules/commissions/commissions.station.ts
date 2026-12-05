@@ -16,6 +16,7 @@ import { CommissionsRepo } from './commissions.repo';
 import {
   getTargetPeriod,
   resolveEffectiveCommissionPolicy,
+  resolveReservationCommissionPolicy,
   evaluateMonthlyTarget,
   computeCommissionAmount,
   computeMerchantPayoutAmount,
@@ -34,6 +35,7 @@ import { GamingCenterWalletRepo } from '../gaming-center-wallet/gamingCenterWall
 import { gamingCenterWalletStation } from '../gaming-center-wallet/gamingCenterWallet.station';
 import { LedgerRepo } from '../payments/ledger.repo';
 import { isPlatformFundedDiscountSource } from '../discounts/discounts.station';
+import { accountingService } from '../accounting/accounting.service';
 
 export { getTargetPeriod };
 
@@ -182,7 +184,7 @@ export const commissionsStation = {
       // 2. Acquire deadlock-free pessimistic locks: GamingCenter first, then CommissionPolicy
       await GamingCenterWalletRepo.findGamingCenterForUpdate(reservation.gamingCenterId, tx);
 
-      const policy = await resolveEffectiveCommissionPolicy(reservation.gamingCenterId, tx);
+      const policy = await resolveReservationCommissionPolicy(reservation, tx);
       if (policy && !policy.isPlatformDefault) {
         await CommissionsRepo.lockPolicyForUpdate(reservation.gamingCenterId, tx);
       }
@@ -350,6 +352,14 @@ export const commissionsStation = {
             type: policy.type,
             percentBps: policy.percentBps,
             fixedAmount: policy.fixedAmount,
+            policyId: policy.id ?? null,
+            policyVersion: policy.version ?? 1,
+            policySource: policy.policySource ?? 'CURRENT_POLICY_FALLBACK',
+            grossBaseAmount: basePrice,
+            discountAmount,
+            discountFundingSource: effectiveFundingSource ?? null,
+            originalCommissionAmount: commissionAmount,
+            adjustedCommissionAmount: commissionAmount,
             commissionAmount,
             targetPeriod,
             targetReached,
@@ -389,11 +399,24 @@ export const commissionsStation = {
           where: { id: reservation.id },
           data: {
             merchantPayoutAmount: netCredit,
+            commissionCalculationStatus: 'CALCULATED',
+            commissionCalculationError: null,
             ...(!reservation.originalAmount || reservation.originalAmount <= 0
               ? { originalAmount: basePrice }
               : {}),
             ...(!reservation.discountFundingSource && effectiveFundingSource
               ? { discountFundingSource: effectiveFundingSource }
+              : {}),
+            ...(!reservation.appliedCommissionType && policy
+              ? {
+                  appliedCommissionPolicyId: policy.id ?? null,
+                  appliedCommissionPolicyVersion: policy.version ?? 1,
+                  appliedCommissionType: policy.type,
+                  appliedCommissionPercentBps: policy.percentBps,
+                  appliedCommissionFixedAmount: policy.fixedAmount,
+                  appliedCommissionMinimumFeeAmount: policy.minimumFeeAmount,
+                  commissionSnapshotAt: now,
+                }
               : {}),
           },
         });
@@ -416,6 +439,7 @@ export const commissionsStation = {
             merchantFundedDiscount,
             discountFundingSource: effectiveFundingSource ?? null,
             commissionRateBps: commission?.percentBps ?? null,
+            policyVersion: policy?.version ?? 1,
             targetReached: commission?.targetReached ?? false,
           },
         },
@@ -440,6 +464,21 @@ export const commissionsStation = {
           },
         });
       }
+
+      await accountingService.postReservationCompletionSettlement(
+        {
+          reservationId: reservation.id,
+          gamingCenterId: reservation.gamingCenterId,
+          customerAccountId: reservation.customerAccountId,
+          customerPayableAmount: resolvedCustomerPayable,
+          platformSubsidyAmount,
+          commissionAmount,
+          merchantNetPayout: netCredit,
+          currency,
+          completedAt: reservation.completedAt ?? now,
+        },
+        tx
+      );
 
       return commission;
     };
@@ -498,6 +537,12 @@ export const commissionsStation = {
         {
           status: targetStatus,
           targetContribution: false,
+          reversedAmount: wasCollected
+            ? typeof earning.commissionAmount === 'number'
+              ? earning.commissionAmount
+              : 0
+            : 0,
+          reversedAt: new Date(),
           note: options?.reason || defaultNote,
         },
         tx

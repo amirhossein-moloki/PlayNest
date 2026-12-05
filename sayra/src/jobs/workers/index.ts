@@ -11,6 +11,9 @@ import { discountExpiryWorker } from './discountExpiry.worker';
 import { reservationRemindersWorker } from './reservationReminders.worker';
 import { integrationWebhookWorker } from './integrationWebhook.worker';
 import { shortLinkClicksWorker } from './shortLinkClicks.worker';
+import { commissionCalcQueueWorker, commissionCalcSweepWorker } from './commissionCalc.worker';
+import { paymentRecalcQueueWorker, paymentRecalcSweepWorker } from './paymentRecalc.worker';
+import { financeExportQueueWorker } from './financeExport.worker';
 import logger from '../../config/logger';
 import { startQueueMonitor, stopQueueMonitor } from '../monitoring/queue-monitor';
 
@@ -28,6 +31,9 @@ export const initWorkers = () => {
   analyticsIngestionWorker.on('ready', () => logger.info('Analytics Ingestion Worker ready'));
   cmsSyncMediaWorker.on('ready', () => logger.info('CMS Sync Media Worker ready'));
   shortLinkClicksWorker.on('ready', () => logger.info('ShortLink Clicks Worker ready'));
+  commissionCalcQueueWorker.on('ready', () => logger.info('Commission Calc Worker ready'));
+  paymentRecalcQueueWorker.on('ready', () => logger.info('Payment Recalc Worker ready'));
+  financeExportQueueWorker.on('ready', () => logger.info('Finance Export Worker ready'));
 
   reservationRemindersWorker.start();
   reservationExpiryWorker.start();
@@ -36,6 +42,8 @@ export const initWorkers = () => {
   advertisementExpiryWorker.start();
   discountExpiryWorker.start();
   integrationWebhookWorker.start();
+  commissionCalcSweepWorker.start();
+  paymentRecalcSweepWorker.start();
   startQueueMonitor();
 };
 
@@ -50,11 +58,16 @@ export const stopWorkers = async () => {
     waitlistExpiryWorker.stop(),
     bookingHoldExpiryWorker.stop(),
     integrationWebhookWorker.stop(),
+    commissionCalcSweepWorker.stop(),
+    paymentRecalcSweepWorker.stop(),
     notificationsWorker.close(),
     smsWorker.close(),
     analyticsWorker.close(),
     analyticsIngestionWorker.close(),
     cmsSyncMediaWorker.close(),
     shortLinkClicksWorker.close(),
+    commissionCalcQueueWorker.close(),
+    paymentRecalcQueueWorker.close(),
+    financeExportQueueWorker.close(),
   ]);
 };

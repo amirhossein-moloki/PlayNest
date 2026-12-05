@@ -61,12 +61,25 @@ export const PlatformAnalyticsRepo = {
       };
     }
 
-    // 1. Financial queries
-    const [paidPaymentsAgg, refundAgg, discountsAgg, earningsAgg] = await Promise.all([
+    // 1. Financial queries (keeps Cash/Paid collection separated from Accrual/Service discounts,
+    // and deduplicates refunds between Refund rows and legacy wallet-only REFUND transactions)
+    const [paidPaymentsAgg, refundedPaymentsAgg, refundAgg, discountsAgg, earningsAgg] = await Promise.all([
       (prisma as any).payment.aggregate({
         where: { ...paymentWhere, status: 'PAID' },
         _sum: { amount: true },
       }),
+      typeof (prisma as any).payment?.aggregate === 'function'
+        ? Promise.resolve(
+            (prisma as any).payment.aggregate({
+              where: {
+                ...paymentWhere,
+                status: 'REFUNDED',
+                refunds: { none: { status: 'SUCCESSFUL' } },
+              },
+              _sum: { amount: true },
+            })
+          ).catch(() => ({ _sum: { amount: 0 } }))
+        : Promise.resolve({ _sum: { amount: 0 } }),
       (prisma as any).refund.aggregate({
         where: refundWhere,
         _sum: { amount: true },
@@ -87,12 +100,13 @@ export const PlatformAnalyticsRepo = {
       }),
     ]);
 
-    const totalPaidAmount = paidPaymentsAgg._sum.amount || 0;
-    const totalRefundAmount = refundAgg._sum.amount || 0;
-    const totalDiscountAmount = discountsAgg._sum.discountAmount || 0;
-    const platformFundedDiscounts = discountsAgg._sum.platformFundedDiscount || 0;
-    const platformCommission = earningsAgg._sum.commissionAmount || 0;
-    const totalRevenue = Math.max(0, totalPaidAmount - totalRefundAmount);
+    const totalPaidAmount = paidPaymentsAgg?._sum?.amount || 0;
+    const legacyWalletRefundAmount = refundedPaymentsAgg?._sum?.amount || 0;
+    const totalRefundAmount = (refundAgg?._sum?.amount || 0) + legacyWalletRefundAmount;
+    const totalDiscountAmount = discountsAgg?._sum?.discountAmount || 0;
+    const platformFundedDiscounts = discountsAgg?._sum?.platformFundedDiscount || 0;
+    const platformCommission = earningsAgg?._sum?.commissionAmount || 0;
+    const totalRevenue = Math.max(0, totalPaidAmount - (refundAgg?._sum?.amount || 0));
     const gamingCentersRevenue = Math.max(
       0,
       totalRevenue + platformFundedDiscounts - platformCommission

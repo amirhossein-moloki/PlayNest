@@ -10,6 +10,7 @@ import {
   CalculatePaymentValidators,
   VerifyPaymentValidators,
   GetPaymentStatusValidators,
+  RecordManualPaymentValidators,
   RequestRefundValidators,
   GetRefundValidators,
   ListRefundsValidators,
@@ -74,6 +75,18 @@ router.get(
   tenantGuard,
   validate(GetPaymentStatusValidators),
   asyncHandler<AppRequest>(PaymentsController.getPaymentStatus)
+);
+
+// Record in-person / walk-in / POS / card-to-card payment collected directly by GamingCenter
+router.post(
+  '/:reservationId/payments/manual',
+  authMiddleware,
+  gamingCenterIdMiddleware,
+  tenantGuard,
+  asyncHandler(idempotencyMiddleware),
+  requireRole([UserRole.MANAGER, UserRole.ADMIN, UserRole.STAFF]),
+  validate(RecordManualPaymentValidators),
+  asyncHandler<AppRequest>(PaymentsController.recordManualPayment)
 );
 
 export const paymentsRoutes = router;

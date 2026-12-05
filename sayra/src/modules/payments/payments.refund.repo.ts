@@ -99,6 +99,7 @@ const updateRefundStatus = (
     failureReason?: string | null;
     providerRefundId?: string | null;
     processedAt?: Date | null;
+    refundedAt?: Date | null;
     rawPayload?: Prisma.InputJsonValue;
   }
 ) => {
@@ -109,6 +110,7 @@ const updateRefundStatus = (
       failureReason: data.failureReason,
       providerRefundId: data.providerRefundId,
       processedAt: data.processedAt,
+      ...(data.refundedAt !== undefined ? { refundedAt: data.refundedAt } : {}),
       rawPayload: data.rawPayload ? data.rawPayload : undefined,
     },
   });

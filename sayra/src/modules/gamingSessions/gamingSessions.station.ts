@@ -14,6 +14,8 @@ import { GamingSessionStateMachine } from './gamingSessions.state-machine';
 import { AppEvents, eventEmitter } from '../../common/events/event-emitter';
 import { commissionsStation } from '../commissions/commissions.station';
 import { GroupBookingRepo } from '../group-booking/group-booking.repo';
+import logger from '../../config/logger';
+import { queueCommissionCalculation } from '../../jobs/producers/commissionCalc.producer';
 
 export const gamingSessionsStation = {
   async startSession(
@@ -296,7 +298,24 @@ export const gamingSessionsStation = {
     const { completedSession, completedReservation } = await prisma.$transaction(execute);
     if (completedReservation) {
       eventEmitter.emit(AppEvents.RESERVATION_COMPLETED, { reservation: completedReservation });
-      await commissionsStation.calculateCommission(reservationId).catch(() => {});
+      try {
+        await commissionsStation.calculateCommission(reservationId);
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        logger.error({ msg: 'Session end commission calculation failed', reservationId, err });
+        if (typeof prisma?.reservation?.update === 'function') {
+          await Promise.resolve(
+            prisma.reservation.update({
+              where: { id: reservationId },
+              data: {
+                commissionCalculationStatus: 'FAILED',
+                commissionCalculationError: errMsg.slice(0, 500),
+              },
+            })
+          ).catch(() => {});
+        }
+        await queueCommissionCalculation(reservationId, errMsg);
+      }
     }
     return completedSession;
   },

@@ -16,7 +16,11 @@ export const requestGamingCenterWithdrawalSchema = z.object({
     amount: z.number().int().positive('Amount must be a positive integer'),
     bankDetails: z
       .object({
-        sheba: z.string().min(10).max(34).optional(),
+        sheba: z
+          .string()
+          .trim()
+          .regex(/^IR\d{24}$/i, 'Sheba (IBAN) must start with IR followed by 24 digits')
+          .optional(),
         cardNumber: z.string().min(16).max(19).optional(),
         accountHolderName: z.string().min(2).max(100).optional(),
         bankName: z.string().min(2).max(50).optional(),

@@ -8,6 +8,7 @@ import path from 'path';
 import swaggerUi from 'swagger-ui-express';
 import YAML from 'yamljs';
 import routes from './routes';
+import { platformFinanceRouter } from './modules/platform-finance/finance.routes';
 import { publicGameCentersV2Router } from './modules/public-gamecenters/public-gamecenters.routes';
 import { publicSearchRouter } from './modules/search/search.routes';
 import { shortLinkRedirectRouter } from './modules/short-links/shortLinks.routes';
@@ -205,6 +206,7 @@ app.use('/s', shortLinkRedirectRouter);
 app.use('/api/public/cdn', cdnRouter);
 app.use('/api/public/gamecenters', publicGameCentersV2Router);
 app.use('/api/public/search', publicSearchRouter);
+app.use('/api/platform-admin/finance', platformFinanceRouter);
 app.use('/api/v1', routes);
 
 // Platform Admin Panel slot (populated asynchronously during server bootstrap
