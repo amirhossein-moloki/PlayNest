@@ -204,7 +204,7 @@ export const PhoneChangeService = {
       'تعداد درخواست‌ها برای این شماره بیش از حد مجاز است.'
     );
 
-    const requiresCurrentPhoneCode = actor.actorType === SessionActorType.USER;
+    const requiresCurrentPhoneCode = false;
     const rawChangeToken = `pch_${crypto.randomBytes(24).toString('hex')}`;
     const changeTokenHash = hashChangeToken(rawChangeToken);
 
@@ -334,7 +334,7 @@ export const PhoneChangeService = {
       });
     }
 
-    const requiresCurrentPhoneCode = actor.actorType === SessionActorType.USER;
+    const requiresCurrentPhoneCode = false;
     if (requiresCurrentPhoneCode && (!input.currentPhoneCode || !pending.currentOtpHash)) {
       throw new AppError('کد تأیید شماره فعلی الزامی است.', httpStatus.BAD_REQUEST, {
         code: 'VALIDATION_ERROR',

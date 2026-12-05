@@ -3244,7 +3244,7 @@ components:
               example: 0912***4567
             requiresCurrentPhoneCode:
               type: boolean
-              example: true
+              example: false
         meta:
           $ref: '#/components/schemas/Meta'
     PhoneChangeVerifyInput:
@@ -3264,7 +3264,7 @@ components:
           type: string
           minLength: 4
           maxLength: 6
-          description: Required for privileged actors (USER)
+          description: Optional (only used when requiresCurrentPhoneCode is true)
     PhoneChangeVerifyResponse:
       type: object
       required:

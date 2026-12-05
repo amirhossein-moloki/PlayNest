@@ -222,21 +222,20 @@ describe('Phone Change Flow (/api/v1/auth/me/phone/*)', () => {
     expect(prisma.customerAccount.create).not.toHaveBeenCalled();
   });
 
-  it('allows MANAGER to request and verify phone change with both OTPs, preserving id/role/gamingCenterId', async () => {
+  it('allows MANAGER to request and verify phone change with only new phone OTP, preserving id/role/gamingCenterId', async () => {
     const reqRes = await request(app)
       .post('/api/v1/auth/me/phone/request')
       .set('Authorization', `Bearer ${managerToken}`)
       .send({ newPhone: '09123334455' });
 
     expect(reqRes.status).toBe(httpStatus.OK);
-    expect(reqRes.body.data.requiresCurrentPhoneCode).toBe(true);
+    expect(reqRes.body.data.requiresCurrentPhoneCode).toBe(false);
     expect(reqRes.body.data.newPhoneMasked).toBe('0912***4455');
     expect(reqRes.body.data.currentPhoneMasked).toBe('0912***1111');
     expect(reqRes.body.data.changeToken).toMatch(/^pch_/);
-    expect(queueSms).toHaveBeenCalledTimes(2);
+    expect(queueSms).toHaveBeenCalledTimes(1);
 
     const newPhoneCode = m(queueSms).mock.calls[0][0].parameters[0].value as string;
-    const currentPhoneCode = m(queueSms).mock.calls[1][0].parameters[0].value as string;
     const createdRecord = m(prisma.phoneChangeRequest.create).mock.calls[0][0].data;
 
     m(prisma.phoneChangeRequest.findUnique).mockResolvedValue({
@@ -263,7 +262,6 @@ describe('Phone Change Flow (/api/v1/auth/me/phone/*)', () => {
       .send({
         changeToken: reqRes.body.data.changeToken,
         newPhoneCode,
-        currentPhoneCode,
       });
 
     expect(verifyRes.status).toBe(httpStatus.OK);
@@ -286,14 +284,10 @@ describe('Phone Change Flow (/api/v1/auth/me/phone/*)', () => {
     expect(SmsStation.sendDirectSms).toHaveBeenCalledWith('+989121111111', expect.any(String));
   });
 
-  it('requires currentPhoneCode for MANAGER on verify', async () => {
+  it('does not require currentPhoneCode for MANAGER on verify', async () => {
     const newOtpHash = hashOtpCode('123456', {
       phone: '+989123334455',
       purpose: OtpPurpose.PHONE_CHANGE_NEW,
-    });
-    const currentOtpHash = hashOtpCode('654321', {
-      phone: '+989121111111',
-      purpose: OtpPurpose.PHONE_CHANGE_OLD,
     });
 
     m(prisma.phoneChangeRequest.findUnique).mockResolvedValue({
@@ -303,12 +297,21 @@ describe('Phone Change Flow (/api/v1/auth/me/phone/*)', () => {
       newPhone: '+989123334455',
       currentPhone: '+989121111111',
       newOtpHash,
-      currentOtpHash,
+      currentOtpHash: null,
       attempts: 0,
       expiresAt: new Date(Date.now() + 600_000),
       consumedAt: null,
       createdAt: new Date(),
     });
+    m(prisma.user.update).mockResolvedValue({
+      id: 'user-mgr-1',
+      phone: '+989123334455',
+      fullName: 'Ali Ahmadi',
+      role: UserRole.MANAGER,
+      gamingCenterId: 'center-07',
+    });
+    m(prisma.session.findMany).mockResolvedValue([]);
+    m(prisma.session.update).mockResolvedValue({ id: 'sess-mgr-1' });
 
     const verifyRes = await request(app)
       .post('/api/v1/auth/me/phone/verify')
@@ -318,9 +321,7 @@ describe('Phone Change Flow (/api/v1/auth/me/phone/*)', () => {
         newPhoneCode: '123456',
       });
 
-    expect(verifyRes.status).toBe(httpStatus.BAD_REQUEST);
-    expect(verifyRes.body.error.details.reason).toBe('OTP_INVALID');
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(verifyRes.status).toBe(httpStatus.OK);
   });
 
   it('allows CUSTOMER to change phone with only newPhoneCode', async () => {
