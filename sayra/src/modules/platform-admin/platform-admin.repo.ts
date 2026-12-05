@@ -506,6 +506,11 @@ export const PlatformAdminRepo = {
     return (prisma as any).user.update({
       where: { id },
       data,
+      include: {
+        gamingCenter: {
+          select: { id: true, name: true, slug: true },
+        },
+      },
     });
   },
 

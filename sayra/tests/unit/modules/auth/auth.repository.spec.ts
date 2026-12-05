@@ -93,6 +93,48 @@ describe('AuthRepository', () => {
     });
   });
 
+  describe('findActiveStaffUserByPhone', () => {
+    it('should find an active staff user by any phone variant', async () => {
+      const mockUser = { id: 'u-1', role: 'MANAGER', gamingCenterId };
+      userMock.findFirst.mockResolvedValue(mockUser);
+
+      const result = await AuthRepository.findActiveStaffUserByPhone(phone);
+      expect(result).toEqual(mockUser);
+      expect(userMock.findFirst).toHaveBeenCalledWith({
+        where: { phone: { in: expect.arrayContaining([phone]) }, isActive: true },
+        select: { id: true, role: true, gamingCenterId: true },
+      });
+    });
+  });
+
+  describe('revokeActiveCustomerSessionsForPhone', () => {
+    it('should revoke active customer sessions for all matching customer accounts', async () => {
+      customerMock.findMany.mockResolvedValue([{ id: 'c-1' }]);
+      sessionMock.updateMany.mockResolvedValue({ count: 1 });
+
+      const result = await AuthRepository.revokeActiveCustomerSessionsForPhone(phone);
+
+      expect(result).toBe(1);
+      expect(sessionMock.updateMany).toHaveBeenCalledWith({
+        where: {
+          actorType: SessionActorType.CUSTOMER,
+          actorId: { in: ['c-1'] },
+          revokedAt: null,
+        },
+        data: { revokedAt: expect.any(Date) },
+      });
+    });
+
+    it('should skip session updates when no customer account matches', async () => {
+      customerMock.findMany.mockResolvedValue([]);
+
+      const result = await AuthRepository.revokeActiveCustomerSessionsForPhone(phone);
+
+      expect(result).toBe(0);
+      expect(sessionMock.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('findCustomerByPhone', () => {
     it('should find a customer by phone variants', async () => {
       const mockCustomer = { id: 'c-1', phone };

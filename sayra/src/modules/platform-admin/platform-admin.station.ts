@@ -13,6 +13,7 @@ import { recordGamingCenterChangeEvent } from '../integrations/outbox.service';
 import { buildPersianArabicSearchVariants } from '../../common/utils/searchText';
 import { getPhoneSearchVariants, getPhoneVariants, normalizePhone } from '../../common/utils/phone';
 import { recordGamingCenterSlugChange } from '../../common/utils/gamingCenterSlug';
+import { AuthRepository } from '../auth/auth.repository';
 
 export const PlatformAdminStation = {
   async getAllGamingCenters(query?: {
@@ -447,6 +448,15 @@ export const PlatformAdminStation = {
 
     const updated = await PlatformAdminRepo.updateUser(userId, updateData);
     await invalidateActorCache(userId, 'USER');
+
+    if (phoneChanged && normalizedPhone) {
+      // The number now belongs to this staff account; stale customer sessions for it must not survive.
+      try {
+        await AuthRepository.revokeActiveCustomerSessionsForPhone(normalizedPhone);
+      } catch {
+        // best-effort cleanup; the /auth/me and refresh guards also reject stale customer sessions
+      }
+    }
 
     await auditService.recordLog({
       gamingCenterId: user.gamingCenterId,

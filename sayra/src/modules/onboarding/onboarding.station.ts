@@ -11,6 +11,7 @@ import AppError from '../../common/errors/AppError';
 import { normalizePhone } from '../../common/utils/phone';
 import { generateUniqueGamingCenterSlug } from '../../common/utils/gamingCenterSlug';
 import { CommissionsRepo } from '../commissions/commissions.repo';
+import { AuthRepository } from '../auth/auth.repository';
 
 const ONBOARDING_TOKEN_TTL_MS = 2 * 60 * 60 * 1000;
 
@@ -477,6 +478,13 @@ export const OnboardingStation = {
     }
     if (!result) {
       throw new AppError('Failed to complete onboarding transaction', httpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    // The manager phone used to be a customer identity; stale customer sessions must not shadow the manager.
+    try {
+      await AuthRepository.revokeActiveCustomerSessionsForPhone(draft.managerPhone);
+    } catch {
+      // best-effort cleanup
     }
 
     // Notify managers of new GameCenter registration (In-App only)

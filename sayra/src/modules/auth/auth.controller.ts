@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { Prisma, SessionActorType } from '@prisma/client';
 import { authService } from './auth.station';
+import { PhoneChangeService } from './phone-change.service';
 import { AuthRepository } from './auth.repository';
 import { UpdateProfileInput } from './auth.validators';
 import AppError from '../../common/errors/AppError';
@@ -386,6 +387,32 @@ export const me = async (req: Request, res: Response) => {
     });
   }
 
+  // A phone that now belongs to an active staff account must not keep acting as a customer session,
+  // otherwise the owner panel sees a center-less customer actor and refuses management.
+  if (req.actor.actorType === 'CUSTOMER') {
+    const customer = await AuthRepository.findCustomerById(req.actor.id);
+    const staffUser = customer
+      ? await AuthRepository.findActiveStaffUserByPhone(customer.phone)
+      : null;
+    if (staffUser) {
+      if (req.actor.sessionId) {
+        const { invalidateActorCache, markSessionRevokedInCache } = await import('../../common/middleware/auth');
+        await markSessionRevokedInCache(req.actor.sessionId, 7 * 24 * 3600);
+        await invalidateActorCache(req.actor.id, SessionActorType.CUSTOMER);
+        try {
+          await AuthRepository.revokeSession(req.actor.sessionId);
+        } catch {
+          // best-effort revocation; the refresh guard rejects it as well
+        }
+      }
+      throw new AppError(
+        'This phone number now belongs to a staff account. Please sign in again.',
+        httpStatus.UNAUTHORIZED,
+        { code: 'IDENTITY_UPGRADED' }
+      );
+    }
+  }
+
   // CUSTOMER or any other actor type
   res.ok({
     ...req.actor,
@@ -494,4 +521,54 @@ export const updateMe = async (req: Request, res: Response) => {
   }
 
   throw new AppError('Unsupported actor type for profile update', httpStatus.BAD_REQUEST);
+};
+
+export const requestPhoneChange = async (req: Request, res: Response) => {
+  if (!req.actor) {
+    throw new AppError('Unauthorized', httpStatus.UNAUTHORIZED);
+  }
+  const actorId = req.actor.id || req.actor.actorId;
+  if (!actorId) {
+    throw new AppError('Unauthorized', httpStatus.UNAUTHORIZED);
+  }
+  const result = await PhoneChangeService.requestPhoneChange(
+    {
+      id: actorId,
+      actorType: req.actor.actorType,
+      sessionId: req.actor.sessionId,
+    },
+    req.body.newPhone,
+    {
+      ip: req.ip,
+      userAgent: req.get('user-agent'),
+    }
+  );
+  return res.ok(result);
+};
+
+export const verifyPhoneChange = async (req: Request, res: Response) => {
+  if (!req.actor) {
+    throw new AppError('Unauthorized', httpStatus.UNAUTHORIZED);
+  }
+  const actorId = req.actor.id || req.actor.actorId;
+  if (!actorId) {
+    throw new AppError('Unauthorized', httpStatus.UNAUTHORIZED);
+  }
+  const result = await PhoneChangeService.verifyPhoneChange(
+    {
+      id: actorId,
+      actorType: req.actor.actorType,
+      sessionId: req.actor.sessionId,
+    },
+    {
+      changeToken: req.body.changeToken,
+      newPhoneCode: req.body.newPhoneCode,
+      currentPhoneCode: req.body.currentPhoneCode,
+    },
+    {
+      ip: req.ip,
+      userAgent: req.get('user-agent'),
+    }
+  );
+  return res.ok(result);
 };

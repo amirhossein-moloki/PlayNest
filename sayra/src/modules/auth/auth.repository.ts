@@ -63,6 +63,33 @@ export const AuthRepository = {
     return prisma.customerAccount.findUnique({ where: { id } });
   },
 
+  async findActiveStaffUserByPhone(phone: string) {
+    return prisma.user.findFirst({
+      where: { phone: { in: getPhoneVariants(phone) }, isActive: true },
+      select: { id: true, role: true, gamingCenterId: true },
+    });
+  },
+
+  async revokeActiveCustomerSessionsForPhone(phone: string) {
+    const customers = await prisma.customerAccount.findMany({
+      where: { phone: { in: getPhoneVariants(phone) } },
+      select: { id: true },
+    });
+
+    if (customers.length === 0) return 0;
+
+    const result = await prisma.session.updateMany({
+      where: {
+        actorType: SessionActorType.CUSTOMER,
+        actorId: { in: customers.map((customer) => customer.id) },
+        revokedAt: null,
+      },
+      data: { revokedAt: new Date() },
+    });
+
+    return result.count;
+  },
+
   async createCustomer(phone: string, phoneVerifiedAt?: Date) {
     return prisma.customerAccount.create({ data: { phone, phoneVerifiedAt } });
   },

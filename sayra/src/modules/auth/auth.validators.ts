@@ -146,3 +146,17 @@ export const updateProfileSchema = z.object({
 });
 
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>['body'];
+
+export const phoneChangeRequestSchema = z.object({
+  body: z.object({
+    newPhone: z.string().trim().min(10, 'فرمت شماره موبایل نامعتبر است'),
+  }),
+});
+
+export const phoneChangeVerifySchema = z.object({
+  body: z.object({
+    changeToken: z.string().trim().min(10, 'توکن تغییر شماره نامعتبر است'),
+    newPhoneCode: z.string().trim().min(4).max(6),
+    currentPhoneCode: z.string().trim().min(4).max(6).optional(),
+  }),
+});

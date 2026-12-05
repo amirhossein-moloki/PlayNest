@@ -257,6 +257,8 @@ enum SessionActorType {
 enum OtpPurpose {
   LOGIN
   SIGNUP
+  PHONE_CHANGE_NEW
+  PHONE_CHANGE_OLD
 }
 
 enum OtpChannel {
@@ -886,6 +888,28 @@ model PhoneOtp {
   @@index([phone, createdAt])
   @@index([consumedAt])
   @@index([targetActorType, targetActorId])
+}
+
+model PhoneChangeRequest {
+  id              String           @id @default(cuid())
+  actorType       SessionActorType
+  actorId         String
+  newPhone        String
+  currentPhone    String
+  changeTokenHash String           @unique
+  newOtpHash      String
+  currentOtpHash  String?
+  attempts        Int              @default(0)
+  expiresAt       DateTime
+  consumedAt      DateTime?
+  ipAddress       String?
+  userAgent       String?
+  createdAt       DateTime         @default(now())
+
+  @@index([actorType, actorId, expiresAt])
+  @@index([newPhone])
+  @@index([consumedAt])
+  @@map("phone_change_requests")
 }
 
 // =======================

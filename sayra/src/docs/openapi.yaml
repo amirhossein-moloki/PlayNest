@@ -3207,6 +3207,86 @@ components:
             requestId:
               type: string
               example: req-123456789
+    PhoneChangeRequestInput:
+      type: object
+      required:
+      - newPhone
+      properties:
+        newPhone:
+          type: string
+          example: '09121234567'
+    PhoneChangeRequestResponse:
+      type: object
+      required:
+      - success
+      - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          required:
+          - changeToken
+          - expiresIn
+          - requiresCurrentPhoneCode
+          properties:
+            changeToken:
+              type: string
+            expiresIn:
+              type: integer
+              example: 600
+            newPhoneMasked:
+              type: string
+              example: 0912***4567
+            currentPhoneMasked:
+              type: string
+              example: 0912***4567
+            requiresCurrentPhoneCode:
+              type: boolean
+              example: true
+        meta:
+          $ref: '#/components/schemas/Meta'
+    PhoneChangeVerifyInput:
+      type: object
+      required:
+      - changeToken
+      - newPhoneCode
+      properties:
+        changeToken:
+          type: string
+        newPhoneCode:
+          type: string
+          minLength: 4
+          maxLength: 6
+          example: '123456'
+        currentPhoneCode:
+          type: string
+          minLength: 4
+          maxLength: 6
+          description: Required for privileged actors (USER)
+    PhoneChangeVerifyResponse:
+      type: object
+      required:
+      - success
+      - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          required:
+          - user
+          properties:
+            user:
+              $ref: '#/components/schemas/UserProfile'
+            accessToken:
+              type: string
+            refreshToken:
+              type: string
+        meta:
+          $ref: '#/components/schemas/Meta'
     Ticket:
       type: object
       properties:
@@ -14288,6 +14368,76 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
       operationId: patch_auth_me
+  /auth/me/phone/request:
+    post:
+      summary: Request phone change OTP
+      description: Starts an authenticated phone-number change. Sends an OTP to the new phone, and for privileged actors (USER) also sends an OTP to the current phone. Never creates a new account or changes the current identity.
+      tags:
+      - Auth
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneChangeRequestInput'
+      responses:
+        '200':
+          description: OTP sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhoneChangeRequestResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+      operationId: post_auth_me_phone_request
+  /auth/me/phone/verify:
+    post:
+      summary: Verify phone change OTP
+      description: Verifies the OTP(s) and updates the phone number on the same user/customer record. Revokes other sessions and rotates current session tokens.
+      tags:
+      - Auth
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneChangeVerifyInput'
+      responses:
+        '200':
+          description: Phone changed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhoneChangeVerifyResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '410':
+          description: Change request or OTP expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+      operationId: post_auth_me_phone_verify
   /auth/otp/request:
     post:
       summary: Request OTP for all users and customers

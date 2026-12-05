@@ -428,6 +428,26 @@ describe('authService', () => {
 
       expect(MockedAuthRepository.createCustomer).toHaveBeenCalledWith(NORMALIZED_T_P, expect.any(Date));
     });
+
+    it('should authenticate as USER and revoke stale customer sessions when the phone belongs to staff', async () => {
+      const staffUser = {
+        id: 'u-9',
+        phone: NORMALIZED_T_P,
+        role: 'MANAGER',
+        isActive: true,
+        gamingCenter: { id: 'gc-9', name: 'سایرا' },
+      };
+      ((prisma as any).user.findMany as jest.MockedFunction<any>).mockResolvedValue([staffUser]);
+      ((prisma as any).session.create as jest.MockedFunction<any>).mockResolvedValue(
+        SessionFactory.create({ actorId: staffUser.id, actorType: 'USER' }) as Session
+      );
+      MockedAuthRepository.revokeActiveCustomerSessionsForPhone.mockResolvedValue(2);
+
+      const result = await authService.loginCustomer(T_P);
+
+      expect(result.user).toMatchObject({ id: 'u-9', actorType: 'USER' });
+      expect(MockedAuthRepository.revokeActiveCustomerSessionsForPhone).toHaveBeenCalledWith(NORMALIZED_T_P);
+    });
   });
 
   describe('refreshAuthToken', () => {
@@ -455,6 +475,26 @@ describe('authService', () => {
       await expect(authService.refreshAuthToken('e'))
         .rejects.toThrow(new AppError('Refresh token has expired', httpStatus.UNAUTHORIZED));
       expect(MockedAuthRepository.revokeSession).toHaveBeenCalledWith(session.id);
+    });
+
+    it('should reject and revoke a customer session whose phone now belongs to an active staff account', async () => {
+      const session = SessionFactory.create({
+        id: 's-cust-9',
+        actorId: 'c-9',
+        actorType: 'CUSTOMER',
+        expiresAt: new Date(Date.now() + 10000),
+      }) as Session;
+      MockedAuthRepository.findSessionByToken.mockResolvedValue(session);
+      MockedAuthRepository.findCustomerById.mockResolvedValue({ id: 'c-9', phone: NORMALIZED_T_P } as CustomerAccount);
+      MockedAuthRepository.findActiveStaffUserByPhone.mockResolvedValue({ id: 'u-9' } as any);
+
+      await expect(authService.refreshAuthToken('t')).rejects.toThrow(
+        new AppError(
+          'This phone number now belongs to a staff account. Please sign in again.',
+          httpStatus.UNAUTHORIZED
+        )
+      );
+      expect(MockedAuthRepository.revokeSession).toHaveBeenCalledWith('s-cust-9');
     });
   });
 

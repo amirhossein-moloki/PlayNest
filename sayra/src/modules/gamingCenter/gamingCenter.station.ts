@@ -12,6 +12,7 @@ import { invalidateTenantCache } from '../../common/utils/tenantCache';
 import { CommissionsRepo } from '../commissions/commissions.repo';
 import { recordGamingCenterChangeEvent } from '../integrations/outbox.service';
 import { recordGamingCenterSlugChange } from '../../common/utils/gamingCenterSlug';
+import { AuthRepository } from '../auth/auth.repository';
 
 export interface OwnerInfo {
   id: string;
@@ -168,6 +169,16 @@ export const gamingCenterStation = {
     // Invalidate actor cache if user was updated/reassigned
     if (userRecord) {
       await invalidateActorCache(userRecord.id, 'USER');
+    }
+
+    // The owner phone may still hold an old customer identity; its sessions must not shadow the manager account.
+    const ownerPhone = userRecord?.phone ?? platformAdminRecord?.phone;
+    if (ownerPhone) {
+      try {
+        await AuthRepository.revokeActiveCustomerSessionsForPhone(ownerPhone);
+      } catch {
+        // best-effort cleanup
+      }
     }
 
     if (actor) {

@@ -227,6 +227,12 @@ export const authService = {
       const primaryUser = identity.userAccounts[0];
       const authContext = AuthorizationService.resolveUserAuthorization(identity.userAccounts);
       await AuthRepository.markUserPhoneVerified(normalizedPhone);
+      // A staff identity now owns this phone; stale customer sessions must not outlive it.
+      try {
+        await AuthRepository.revokeActiveCustomerSessionsForPhone(normalizedPhone);
+      } catch {
+        // best-effort cleanup; the /auth/me and refresh guards still reject stale customer sessions
+      }
       const { tokens } = await SessionService.createSession(primaryUser.id, SessionActorType.USER, authContext.roles);
 
       return {
@@ -311,6 +317,25 @@ export const authService = {
         await invalidateActorCache(session.actorId, session.actorType);
         await AuthRepository.revokeSession(session.id);
         throw new AppError('User account is inactive or no longer exists', httpStatus.UNAUTHORIZED);
+      }
+    }
+
+    // 4b. A phone that now belongs to an active staff account must not keep a customer session alive.
+    if (session.actorType === SessionActorType.CUSTOMER) {
+      const customer = await AuthRepository.findCustomerById(session.actorId);
+      const staffUser = customer
+        ? await AuthRepository.findActiveStaffUserByPhone(customer.phone)
+        : null;
+      if (staffUser) {
+        const { invalidateActorCache, markSessionRevokedInCache } = await import('../../common/middleware/auth');
+        await markSessionRevokedInCache(session.id, 7 * 24 * 3600);
+        await invalidateActorCache(session.actorId, session.actorType);
+        await AuthRepository.revokeSession(session.id);
+        throw new AppError(
+          'This phone number now belongs to a staff account. Please sign in again.',
+          httpStatus.UNAUTHORIZED,
+          { code: 'IDENTITY_UPGRADED' }
+        );
       }
     }
 

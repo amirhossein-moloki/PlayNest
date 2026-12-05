@@ -17,6 +17,8 @@ import {
   logout,
   me,
   updateMe,
+  requestPhoneChange,
+  verifyPhoneChange,
   requestOtp,
   loginWithOtp,
   requestUserOtp,
@@ -41,7 +43,9 @@ import {
   verifyOtpSchema,
   otpLoginSchema,
   loginWithOtpSchema,
-  updateProfileSchema
+  updateProfileSchema,
+  phoneChangeRequestSchema,
+  phoneChangeVerifySchema
 } from './auth.validators';
 import { authMiddleware, optionalAuth } from '../../common/middleware/auth';
 import { requirePlatformAdmin } from '../../common/middleware/requirePlatformAdmin';
@@ -169,5 +173,7 @@ router.post('/refresh', validate(refreshSchema), asyncHandler(refresh));
 router.post('/logout', authMiddleware, asyncHandler(logout));
 router.get('/me', authMiddleware, asyncHandler(me));
 router.patch('/me', authMiddleware, validate(updateProfileSchema), asyncHandler(updateMe));
+router.post('/me/phone/request', authMiddleware, validate(phoneChangeRequestSchema), asyncHandler(requestPhoneChange));
+router.post('/me/phone/verify', authMiddleware, validate(phoneChangeVerifySchema), asyncHandler(verifyPhoneChange));
 
 export default router;
