@@ -146,8 +146,8 @@ server {
     server_name ${BLOG_DOMAIN};
     server_tokens off;
 
-    ssl_certificate /etc/nginx/ssl/origin.pem;
-    ssl_certificate_key /etc/nginx/ssl/origin-key.pem;
+    ssl_certificate /etc/nginx/ssl/letsencrypt/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/letsencrypt/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_prefer_server_ciphers off;
     include /etc/nginx/snippets/security-headers.conf;
@@ -287,8 +287,8 @@ server {
 
     client_max_body_size 50M;
 
-    ssl_certificate /etc/nginx/ssl/origin.pem;
-    ssl_certificate_key /etc/nginx/ssl/origin-key.pem;
+    ssl_certificate /etc/nginx/ssl/letsencrypt/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/letsencrypt/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_prefer_server_ciphers off;
     include /etc/nginx/snippets/security-headers.conf;
@@ -449,8 +449,8 @@ server {
 
     client_max_body_size 50M;
 
-    ssl_certificate /etc/nginx/ssl/origin.pem;
-    ssl_certificate_key /etc/nginx/ssl/origin-key.pem;
+    ssl_certificate /etc/nginx/ssl/letsencrypt/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/letsencrypt/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_prefer_server_ciphers off;
     include /etc/nginx/snippets/security-headers.conf;
@@ -683,8 +683,8 @@ server {
     server_name ${CDN_IR_DOMAIN} ${CDN_GLOBAL_DOMAIN};
     server_tokens off;
 
-    ssl_certificate /etc/nginx/ssl/origin.pem;
-    ssl_certificate_key /etc/nginx/ssl/origin-key.pem;
+    ssl_certificate /etc/nginx/ssl/letsencrypt/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/letsencrypt/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_prefer_server_ciphers off;
     include /etc/nginx/snippets/security-headers.conf;
