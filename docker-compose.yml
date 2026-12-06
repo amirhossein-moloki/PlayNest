@@ -606,6 +606,7 @@ services:
       - blog_static:/app/blog_static:ro
       - blog_media:/app/blog_media:ro
       - ./nginx/ssl:/etc/nginx/ssl:ro
+      - ./nginx/acme-webroot:/var/www/certbot:ro
     networks:
       - edge
     depends_on:
