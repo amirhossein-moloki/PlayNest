@@ -240,6 +240,9 @@ export const authService = {
           id: primaryUser.id,
           phone: normalizedPhone,
           actorType: SessionActorType.USER,
+          role: primaryUser.role,
+          gamingCenterId: primaryUser.gamingCenterId,
+          fullName: primaryUser.fullName,
           roles: authContext.roles,
           permissions: authContext.permissions,
           gamingCenters: authContext.gamingCenters,
@@ -400,8 +403,10 @@ export const authService = {
     let roles: string[] = [];
     let permissions: string[] = [];
     let gamingCenters: Array<{ id: string; name: string; role: string }> = [];
+    let primaryUser: (typeof identity.userAccounts)[number] | undefined;
 
     if (identity.actorType === 'USER' && identity.userAccounts.length > 0) {
+      primaryUser = identity.userAccounts[0];
       actorType = SessionActorType.USER;
       actorId = identity.primaryActorId;
       const authContext = AuthorizationService.resolveUserAuthorization(identity.userAccounts);
@@ -430,6 +435,12 @@ export const authService = {
     // 12-13: Create Session, issue access and refresh tokens
     const { tokens } = await SessionService.createSession(actorId, actorType, roles);
 
+    const staffFields = primaryUser ? {
+      role: primaryUser.role,
+      gamingCenterId: primaryUser.gamingCenterId,
+      fullName: primaryUser.fullName,
+    } : {};
+
     // 14: Return standardized response
     return {
       accessToken: tokens.accessToken,
@@ -438,6 +449,7 @@ export const authService = {
         id: actorId,
         phone: normalizedPhone,
         actorType,
+        ...staffFields,
         roles,
         permissions,
         gamingCenters,

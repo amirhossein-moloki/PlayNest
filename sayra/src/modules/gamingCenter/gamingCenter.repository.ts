@@ -591,8 +591,19 @@ export const gamingCenterRepository = {
     });
   },
 
-  async findById(id: string, options?: GetGamingCenterDetailsQuery): Promise<GamingCenterListItem | Record<string, unknown> | null> {
+  async findById(
+    id: string,
+    options?: GetGamingCenterDetailsQuery,
+    accessOptions?: { includeUnverified?: boolean }
+  ): Promise<GamingCenterListItem | Record<string, unknown> | null> {
     const isCustomSelection = Boolean(options && (options.include !== undefined || options.fields !== undefined));
+    const baseWhere: Prisma.GamingCenterWhereInput = {
+      OR: [{ id }, { slug: id }],
+      isActive: true,
+    };
+    if (!accessOptions?.includeUnverified) {
+      baseWhere.verificationStatus = GamingCenterVerificationStatus.APPROVED;
+    }
 
     const resolveHistoricalSlug = async (): Promise<string | null> => {
       if (typeof prisma.gamingCenterSlugHistory?.findUnique !== 'function') {
@@ -611,14 +622,7 @@ export const gamingCenterRepository = {
       const now = new Date();
       const [gc, globalCampaigns] = await Promise.all([
         prisma.gamingCenter.findFirst({
-          where: {
-            OR: [
-              { id },
-              { slug: id },
-            ],
-            isActive: true,
-            verificationStatus: GamingCenterVerificationStatus.APPROVED,
-          },
+          where: baseWhere,
           include: {
             addresses: true,
             stations: {
@@ -710,7 +714,7 @@ export const gamingCenterRepository = {
       if (!gc) {
         const historicalId = await resolveHistoricalSlug();
         if (historicalId) {
-          return this.findById(historicalId, options);
+          return this.findById(historicalId, options, accessOptions);
         }
         return null;
       }
@@ -829,21 +833,14 @@ export const gamingCenterRepository = {
       }
 
       const gc = await prisma.gamingCenter.findFirst({
-        where: {
-          OR: [
-            { id },
-            { slug: id },
-          ],
-          isActive: true,
-          verificationStatus: GamingCenterVerificationStatus.APPROVED,
-        },
+        where: baseWhere,
         select: selectClause,
       });
 
       if (!gc) {
         const historicalId = await resolveHistoricalSlug();
         if (historicalId) {
-          return this.findById(historicalId, options);
+          return this.findById(historicalId, options, accessOptions);
         }
         return null;
       }
@@ -853,21 +850,14 @@ export const gamingCenterRepository = {
 
     // Only includes were customized, select all base scalar fields of gamingCenter
     const gc = await prisma.gamingCenter.findFirst({
-      where: {
-        OR: [
-          { id },
-          { slug: id },
-        ],
-        isActive: true,
-        verificationStatus: GamingCenterVerificationStatus.APPROVED,
-      },
+      where: baseWhere,
       include: Object.keys(includeClause).length > 0 ? includeClause : undefined,
     });
 
     if (!gc) {
       const historicalId = await resolveHistoricalSlug();
       if (historicalId) {
-        return this.findById(historicalId, options);
+        return this.findById(historicalId, options, accessOptions);
       }
       return null;
     }

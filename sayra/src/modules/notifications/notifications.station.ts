@@ -678,9 +678,10 @@ export const NotificationStation = {
 
     // Platform admins receive platform-level events; tenant MANAGER accounts are only
     // targeted when a specific non-platform-only gamingCenterId is provided.
+    // Note: User.gamingCenterId is non-nullable in schema, so DB filtering matches isSuperuser only
+    // while in-memory post-filtering also catches any legacy admin record without gamingCenterId.
     const recipientFilters: Prisma.UserWhereInput[] = [
       { isSuperuser: true },
-      { role: UserRole.ADMIN, gamingCenterId: null },
     ];
     if (gamingCenterId && !isPlatformOnlyType) {
       recipientFilters.push({

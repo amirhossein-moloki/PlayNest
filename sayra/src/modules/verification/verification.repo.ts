@@ -2,6 +2,58 @@
 import { prisma } from '../../config/prisma';
 import { GamingCenterVerificationStatus, Prisma } from '@prisma/client';
 
+const gamingCenterIncludeSelect = {
+  id: true,
+  name: true,
+  slug: true,
+  verificationStatus: true,
+  addresses: {
+    orderBy: { isPrimary: 'desc' as const },
+    take: 1,
+    select: {
+      city: true,
+      province: true,
+      addressLine: true,
+      isPrimary: true,
+    },
+  },
+  users: {
+    where: { role: 'MANAGER' as const },
+    select: { id: true, fullName: true, phone: true },
+  },
+};
+
+const unsubmittedCenterSelect = {
+  id: true,
+  name: true,
+  slug: true,
+  verificationStatus: true,
+  rejectionReason: true,
+  createdAt: true,
+  updatedAt: true,
+  manager: {
+    select: { id: true, fullName: true, phone: true },
+  },
+  users: {
+    where: { role: 'MANAGER' as const },
+    select: { id: true, fullName: true, phone: true },
+    take: 1,
+  },
+  onboarding: {
+    select: { managerFullName: true, managerPhone: true },
+  },
+  addresses: {
+    orderBy: { isPrimary: 'desc' as const },
+    take: 1,
+    select: {
+      city: true,
+      province: true,
+      addressLine: true,
+      isPrimary: true,
+    },
+  },
+};
+
 export const VerificationRepo = {
   async createVerification(data: {
     gamingCenterId: string;
@@ -30,27 +82,71 @@ export const VerificationRepo = {
     });
   },
 
-  async findById(id: string) {
-    return (prisma as any).gamingCenterVerification.findUnique({
-      where: { id },
+  async findLatestWithCenterByGamingCenterId(gamingCenterId: string) {
+    return (prisma as any).gamingCenterVerification.findFirst({
+      where: { gamingCenterId },
+      orderBy: { createdAt: 'desc' },
       include: {
         gamingCenter: {
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            verificationStatus: true,
-            users: {
-              where: { role: 'MANAGER' },
-              select: { id: true, fullName: true, phone: true },
-            },
-          },
+          select: gamingCenterIncludeSelect,
         },
         reviewerAdmin: {
           select: { id: true, fullName: true, phone: true },
         },
       },
     });
+  },
+
+  async findById(id: string) {
+    return (prisma as any).gamingCenterVerification.findUnique({
+      where: { id },
+      include: {
+        gamingCenter: {
+          select: gamingCenterIncludeSelect,
+        },
+        reviewerAdmin: {
+          select: { id: true, fullName: true, phone: true },
+        },
+      },
+    });
+  },
+
+  async findGamingCenterForVerification(gamingCenterId: string) {
+    if (typeof (prisma as any).gamingCenter?.findUnique !== 'function') {
+      return null;
+    }
+    return (prisma as any).gamingCenter.findUnique({
+      where: { id: gamingCenterId },
+      select: unsubmittedCenterSelect,
+    });
+  },
+
+  async listUnsubmittedGamingCenters(params: { skip: number; take: number }) {
+    const gcDelegate = (prisma as any).gamingCenter;
+    if (typeof gcDelegate?.findMany !== 'function' || typeof gcDelegate?.count !== 'function') {
+      return { items: [], total: 0 };
+    }
+
+    const where = {
+      isActive: true,
+      verificationStatus: GamingCenterVerificationStatus.NOT_SUBMITTED,
+      verifications: { none: {} },
+    };
+
+    const [rawItems, rawTotal] = await Promise.all([
+      gcDelegate.findMany({
+        where,
+        skip: params.skip,
+        take: params.take,
+        orderBy: { createdAt: 'desc' },
+        select: unsubmittedCenterSelect,
+      }),
+      gcDelegate.count({ where }),
+    ]);
+
+    const items = Array.isArray(rawItems) ? rawItems : [];
+    const total = typeof rawTotal === 'number' ? rawTotal : items.length;
+    return { items, total };
   },
 
   async listVerifications(params: {
@@ -66,7 +162,22 @@ export const VerificationRepo = {
         orderBy: { createdAt: 'desc' },
         include: {
           gamingCenter: {
-            select: { id: true, name: true, slug: true, verificationStatus: true },
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              verificationStatus: true,
+              addresses: {
+                orderBy: { isPrimary: 'desc' as const },
+                take: 1,
+                select: {
+                  city: true,
+                  province: true,
+                  addressLine: true,
+                  isPrimary: true,
+                },
+              },
+            },
           },
           reviewerAdmin: {
             select: { id: true, fullName: true },

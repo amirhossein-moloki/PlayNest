@@ -379,11 +379,22 @@ export const me = async (req: Request, res: Response) => {
         email = user.email ?? null;
       }
     }
+    const center =
+      req.actor.gamingCenterId && typeof AuthRepository.findGamingCenterSummary === 'function'
+        ? await Promise.resolve(AuthRepository.findGamingCenterSummary(req.actor.gamingCenterId)).catch(() => null)
+        : null;
+    const centerPayload = center ? {
+      gamingCenter: center,
+      gamingCenterSlug: center.slug,
+      verificationStatus: center.verificationStatus,
+    } : {};
+
     return res.ok({
       ...req.actor,
       username,
       ...(fullName !== null ? { fullName, firstName, lastName } : {}),
       ...(email !== null ? { email } : {}),
+      ...centerPayload,
     });
   }
 

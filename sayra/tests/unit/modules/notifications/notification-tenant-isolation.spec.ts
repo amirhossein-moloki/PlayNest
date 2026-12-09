@@ -79,7 +79,6 @@ describe('Notification Tenant Isolation Regression Suite', () => {
           isActive: true,
           OR: [
             { isSuperuser: true },
-            { role: UserRole.ADMIN, gamingCenterId: null },
           ],
         },
       });
@@ -106,7 +105,6 @@ describe('Notification Tenant Isolation Regression Suite', () => {
           isActive: true,
           OR: [
             { isSuperuser: true },
-            { role: UserRole.ADMIN, gamingCenterId: null },
           ],
         },
       });
@@ -156,7 +154,6 @@ describe('Notification Tenant Isolation Regression Suite', () => {
             isActive: true,
             OR: [
               { isSuperuser: true },
-              { role: UserRole.ADMIN, gamingCenterId: null },
             ],
           },
         });
@@ -200,7 +197,6 @@ describe('Notification Tenant Isolation Regression Suite', () => {
             isActive: true,
             OR: [
               { isSuperuser: true },
-              { role: UserRole.ADMIN, gamingCenterId: null },
               { gamingCenterId: 'gc-A', role: { in: [UserRole.MANAGER, UserRole.ADMIN] } },
               { id: 'owner-center-a' },
             ],

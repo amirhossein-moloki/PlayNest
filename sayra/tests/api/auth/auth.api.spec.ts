@@ -1,4 +1,5 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { GamingCenterVerificationStatus } from '@prisma/client';
 
 import request from 'supertest';
 import app from '../../../src/app';
@@ -440,6 +441,28 @@ describe('Authentication API', () => {
       expect(res.status).toBe(200);
       expect(res.body.data.id).toBe(userId);
       expect(res.body.data.username).toBeNull();
+    });
+
+    it('GET /auth/me should return gamingCenter summary and verificationStatus for USER actor', async () => {
+      MockedAuthRepository.findGamingCenterSummary.mockResolvedValue({
+        id: gamingCenterId,
+        name: 'گیمنت تست',
+        slug: 'test-center',
+        isActive: true,
+        verificationStatus: GamingCenterVerificationStatus.NOT_SUBMITTED,
+      });
+
+      const res = await request(app).get('/api/v1/auth/me').set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBe(200);
+      expect(res.body.data.gamingCenterSlug).toBe('test-center');
+      expect(res.body.data.verificationStatus).toBe('NOT_SUBMITTED');
+      expect(res.body.data.gamingCenter).toEqual({
+        id: gamingCenterId,
+        name: 'گیمنت تست',
+        slug: 'test-center',
+        isActive: true,
+        verificationStatus: 'NOT_SUBMITTED',
+      });
     });
 
     it('GET /auth/me should return username as null for customer actor', async () => {

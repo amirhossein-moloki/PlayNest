@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { gamingCenterStation } from './gamingCenter.station';
 import { PublicGamingCentersRepo } from '../public/gamingCenters.public.repo';
+import { resolveOptionalActor } from '../../common/middleware/auth';
 import {
   buildSortedCacheKey,
   invalidateAllPublicDiscoveryCaches,
@@ -35,6 +36,31 @@ export const gamingCenterController = {
     try {
       const { id } = req.params;
       const validatedQuery = getGamingCenterDetailsSchema.parse(req.query);
+
+      if (req.headers.authorization?.startsWith('Bearer ')) {
+        const actor = await resolveOptionalActor(req);
+        const isPlatformAdmin = Boolean(
+          actor && (actor.actorType === 'PLATFORM_ADMIN' || actor.isSuperuser)
+        );
+        const isCenterStaff = Boolean(actor && actor.actorType === 'USER' && actor.gamingCenterId);
+
+        if (isPlatformAdmin || isCenterStaff) {
+          const gamingCenter = await gamingCenterStation.getGamingCenterById(id, validatedQuery, {
+            includeUnverified: true,
+          });
+          const centerId =
+            typeof (gamingCenter as { id?: unknown }).id === 'string'
+              ? (gamingCenter as { id: string }).id
+              : '';
+
+          if (isPlatformAdmin || (actor?.gamingCenterId && centerId === actor.gamingCenterId)) {
+            res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            return res.ok(gamingCenter);
+          }
+        }
+      }
+
       const cacheKey = buildSortedCacheKey(`public:gc:detail:${id}`, {
         include: validatedQuery.include?.join(','),
         fields: validatedQuery.fields?.join(','),

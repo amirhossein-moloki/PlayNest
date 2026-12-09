@@ -8,6 +8,19 @@ export const AuthRepository = {
     return prisma.user.findUnique({ where: { id } });
   },
 
+  async findGamingCenterSummary(id: string) {
+    return prisma.gamingCenter.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        isActive: true,
+        verificationStatus: true,
+      },
+    });
+  },
+
   async findUserByUsername(username: string, excludeUserId?: string) {
     return prisma.user.findFirst({
       where: {

@@ -1462,7 +1462,7 @@ ${CLIENT_HTML_SANITIZE_HELPERS}
           if (safeCardUrl) docsHtml += '<a href="' + safeCardUrl + '" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary"><i class="fa-solid fa-file"></i> کارت ملی</a>';
 
           var safePhoneTel = String(applicantPhone).replace(/[^0-9+()-]/g, '');
-          var actionsHtml = v.status === 'PENDING'
+          var actionsHtml = (v.status === 'PENDING' || v.status === 'NOT_SUBMITTED')
             ? '<div style="display:flex; gap:6px;">' +
                 '<button class="btn btn-sm btn-success" onclick="approveVerification(\\'' + escapeJsArg(v.id) + '\\')"><i class="fa-solid fa-check"></i> تایید</button>' +
                 '<button class="btn btn-sm btn-danger" onclick="rejectVerification(\\'' + escapeJsArg(v.id) + '\\')"><i class="fa-solid fa-xmark"></i> رد</button>' +

@@ -249,7 +249,6 @@ describe('GameCenter Notification System (Unit & Verification)', () => {
           isActive: true,
           OR: [
             { isSuperuser: true },
-            { role: UserRole.ADMIN, gamingCenterId: null },
           ],
         },
       });

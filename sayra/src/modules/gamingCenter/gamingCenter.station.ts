@@ -216,8 +216,12 @@ export const gamingCenterStation = {
     };
   },
 
-  async getGamingCenterById(id: string, options?: GetGamingCenterDetailsQuery) {
-    const gamingCenter = await gamingCenterRepository.findById(id, options);
+  async getGamingCenterById(
+    id: string,
+    options?: GetGamingCenterDetailsQuery,
+    accessOptions?: { includeUnverified?: boolean }
+  ) {
+    const gamingCenter = await gamingCenterRepository.findById(id, options, accessOptions);
     if (!gamingCenter) {
       throw new AppError('GamingCenter not found', httpStatus.NOT_FOUND);
     }
@@ -234,7 +238,9 @@ export const gamingCenterStation = {
     actor: { id: string; actorType: SessionActorType },
     context?: { ip?: string; userAgent?: string }
   ) {
-    const gamingCenter = await gamingCenterRepository.findById(id);
+    const gamingCenter = await gamingCenterRepository.findById(id, undefined, {
+      includeUnverified: true,
+    });
     if (!gamingCenter) {
       throw new AppError('GamingCenter not found', httpStatus.NOT_FOUND);
     }
@@ -288,7 +294,9 @@ export const gamingCenterStation = {
     actor: { id: string; actorType: SessionActorType },
     context?: { ip?: string; userAgent?: string }
   ) {
-    const gamingCenter = await gamingCenterRepository.findById(id);
+    const gamingCenter = await gamingCenterRepository.findById(id, undefined, {
+      includeUnverified: true,
+    });
     if (!gamingCenter) {
       throw new AppError('GamingCenter not found', httpStatus.NOT_FOUND);
     }

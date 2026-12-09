@@ -218,6 +218,9 @@ components:
           nullable: true
         status:
           $ref: '#/components/schemas/GamingCenterVerificationStatus'
+        reviewerAdminId:
+          type: string
+          nullable: true
         rejectionReason:
           type: string
           nullable: true
@@ -226,6 +229,47 @@ components:
           type: string
           format: date-time
           nullable: true
+        gamingCenter:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            slug:
+              type: string
+            verificationStatus:
+              $ref: '#/components/schemas/GamingCenterVerificationStatus'
+            addresses:
+              type: array
+              items:
+                type: object
+                properties:
+                  city:
+                    type: string
+                    nullable: true
+                  province:
+                    type: string
+                    nullable: true
+                  addressLine:
+                    type: string
+                    nullable: true
+                  isPrimary:
+                    type: boolean
+            users:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  fullName:
+                    type: string
+                    nullable: true
+                  phone:
+                    type: string
+                    nullable: true
         createdAt:
           type: string
           format: date-time
@@ -3167,6 +3211,30 @@ components:
           type: string
           nullable: true
           example: center_07
+        gamingCenterSlug:
+          type: string
+          nullable: true
+          example: example-center
+        verificationStatus:
+          $ref: '#/components/schemas/GamingCenterVerificationStatus'
+        gamingCenter:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: string
+              example: center_07
+            name:
+              type: string
+              example: Example Game Center
+            slug:
+              type: string
+              example: example-center
+            isActive:
+              type: boolean
+              example: true
+            verificationStatus:
+              $ref: '#/components/schemas/GamingCenterVerificationStatus'
         actorType:
           type: string
           enum:
@@ -14524,6 +14592,18 @@ paths:
                           actorType:
                             type: string
                             enum: [USER, CUSTOMER]
+                          role:
+                            type: string
+                            description: Primary role for USER actors (e.g., MANAGER, ADMIN, STAFF)
+                            nullable: true
+                          gamingCenterId:
+                            type: string
+                            description: Primary GamingCenter ID for USER actors
+                            nullable: true
+                          fullName:
+                            type: string
+                            description: Full name for USER actors
+                            nullable: true
                           roles:
                             type: array
                             items:
@@ -16542,7 +16622,7 @@ paths:
   /platform-admin/verifications:
     get:
       summary: لیست درخواست‌های احراز هویت برای پلتفرم ادمین
-      description: مشاهده و بررسی درخواست‌های احراز هویت به همراه آیدی گیم‌نت، نام گیم‌نت، اطلاعات صاحب گیم‌نت و مدارک پروانه کسب.
+      description: مشاهده و بررسی درخواست‌های احراز هویت به همراه آیدی گیم‌نت، نام گیم‌نت، اطلاعات صاحب گیم‌نت، آدرس و مدارک پروانه کسب. گیم‌نت‌های تازه‌ثبت‌شده با وضعیت NOT_SUBMITTED که هنوز مدرکی بارگذاری نکرده‌اند نیز با شناسه `unsubmitted_<gamingCenterId>` در لیست نمایش داده می‌شوند.
       tags:
       - PlatformAdminVerifications
       operationId: get_platform_admin_verifications
@@ -16585,7 +16665,7 @@ paths:
   /platform-admin/verifications/{id}:
     get:
       summary: مشاهده جزئیات یک درخواست احراز هویت
-      description: نمایش اطلاعات درخواست، آیدی و نام گیم‌نت مربوطه، اطلاعات هویتی و فایل پروانه کسب.
+      description: نمایش اطلاعات درخواست، آیدی و نام گیم‌نت مربوطه، اطلاعات هویتی، آدرس و فایل پروانه کسب. برای گیم‌نت‌های دارای وضعیت NOT_SUBMITTED می‌توان شناسه `unsubmitted_<gamingCenterId>` را ارسال کرد.
       tags:
       - PlatformAdminVerifications
       operationId: get_platform_admin_verifications_id
@@ -16595,7 +16675,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: شناسه درخواست احراز هویت
+        description: شناسه درخواست احراز هویت (یا `unsubmitted_<gamingCenterId>` برای مراکز تاییدنشده بدون مدرک)
         schema:
           type: string
       responses:
@@ -16620,7 +16700,7 @@ paths:
   /platform-admin/verifications/{id}/approve:
     post:
       summary: تایید احراز هویت گیم‌نت توسط پلتفرم ادمین
-      description: با تایید درخواست، وضعیت گیم‌نت به APPROVED تغییر کرده و برای عموم کاربران در سایت و اپلیکیشن نمایش داده می‌شود.
+      description: با تایید درخواست (از جمله شناسه‌های `unsubmitted_<gamingCenterId>`)، وضعیت گیم‌نت به APPROVED تغییر کرده و برای عموم کاربران در سایت و اپلیکیشن نمایش داده می‌شود.
       tags:
       - PlatformAdminVerifications
       operationId: post_platform_admin_verifications_id_approve
@@ -16630,7 +16710,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: شناسه درخواست احراز هویت
+        description: شناسه درخواست احراز هویت (یا `unsubmitted_<gamingCenterId>`)
         schema:
           type: string
       requestBody:
@@ -16680,7 +16760,7 @@ paths:
   /platform-admin/verifications/{id}/reject:
     post:
       summary: رد درخواست احراز هویت گیم‌نت همراه با ثبت دلیل
-      description: ادمین دلیل رد شدن درخواست را ثبت می‌کند تا کاربر بتواند علت عدم تایید را مشاهده و اصلاح نماید.
+      description: ادمین دلیل رد شدن درخواست (از جمله شناسه‌های `unsubmitted_<gamingCenterId>`) را ثبت می‌کند تا کاربر بتواند علت عدم تایید را مشاهده و اصلاح نماید.
       tags:
       - PlatformAdminVerifications
       operationId: post_platform_admin_verifications_id_reject
@@ -16690,7 +16770,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: شناسه درخواست احراز هویت
+        description: شناسه درخواست احراز هویت (یا `unsubmitted_<gamingCenterId>`)
         schema:
           type: string
       requestBody:
@@ -17278,10 +17358,13 @@ paths:
   /gamingCenters/{id}:
     get:
       summary: Get gaming center by ID or slug
-      description: Get gaming center by ID, CUID, or current/historical slug (resolves canonical center for SEO redirects)
+      description: Get gaming center by ID, CUID, or current/historical slug (resolves canonical center for SEO redirects). Public callers only see APPROVED active centers; authenticated center staff (for their own center) and platform admins may fetch unverified centers (served with private no-store cache headers).
       tags:
       - GamingCenters
       operationId: get_gamingCenters_id
+      security:
+      - {}
+      - bearerAuth: []
       parameters:
       - name: id
         in: path
@@ -17301,7 +17384,7 @@ paths:
           $ref: '#/components/responses/TooManyRequestsError'
     patch:
       summary: Update gaming center details
-      description: Update gaming center details
+      description: Update gaming center details (works for authenticated center managers/admins both before and after verification approval)
       tags:
       - GamingCenters
       operationId: patch_gamingCenters_id

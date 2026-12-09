@@ -424,6 +424,178 @@ describe('KYC Verification Flow API', () => {
       expect(res.status).toBe(400);
       expect(res.body.success).toBe(false);
     });
+
+    it('GET /api/v1/platform-admin/verifications includes NOT_SUBMITTED centers using onboarding fallback and addresses', async () => {
+      (prisma as any).platformAdmin.findUnique = jest.fn().mockResolvedValue(platformAdmin);
+      (prisma as any).gamingCenterVerification.findMany.mockResolvedValue([mockVerificationRecord]);
+      (prisma as any).gamingCenterVerification.count.mockResolvedValue(1);
+      (prisma as any).gamingCenter.findMany.mockResolvedValue([
+        {
+          id: 'center_unsubmitted_1',
+          name: 'گیمنت مهدی',
+          slug: 'گیمنت-مهدی',
+          verificationStatus: 'NOT_SUBMITTED',
+          rejectionReason: null,
+          createdAt: new Date(Date.now() + 5000),
+          updatedAt: new Date(Date.now() + 5000),
+          manager: null,
+          users: [],
+          onboarding: {
+            managerFullName: 'مهدی کریمی',
+            managerPhone: '+989396821435',
+          },
+          addresses: [
+            {
+              city: 'تهران',
+              province: 'تهران',
+              addressLine: 'خیابان آزادی',
+              isPrimary: true,
+            },
+          ],
+        },
+      ]);
+      (prisma as any).gamingCenter.count.mockResolvedValue(1);
+
+      const res = await request(app)
+        .get('/api/v1/platform-admin/verifications')
+        .set('Authorization', `Bearer ${platformAdminToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data).toHaveLength(2);
+      expect(res.body.data[0].id).toBe('unsubmitted_center_unsubmitted_1');
+      expect(res.body.data[0].status).toBe('NOT_SUBMITTED');
+      expect(res.body.data[0].ownerFullName).toBe('مهدی کریمی');
+      expect(res.body.data[0].phoneNumber).toBe('+989396821435');
+      expect(res.body.data[0].gamingCenter.addresses[0].city).toBe('تهران');
+    });
+
+    it('GET /api/v1/platform-admin/verifications?status=NOT_SUBMITTED returns only NOT_SUBMITTED items', async () => {
+      (prisma as any).platformAdmin.findUnique = jest.fn().mockResolvedValue(platformAdmin);
+      (prisma as any).gamingCenterVerification.findMany.mockResolvedValue([]);
+      (prisma as any).gamingCenterVerification.count.mockResolvedValue(0);
+      (prisma as any).gamingCenter.findMany.mockResolvedValue([
+        {
+          id: 'center_unsubmitted_2',
+          name: 'گیمنت جدید',
+          slug: 'new-center-2',
+          verificationStatus: 'NOT_SUBMITTED',
+          rejectionReason: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          manager: { id: 'mgr_2', fullName: 'سارا احمدی', phone: '09120000002' },
+          users: [{ id: 'mgr_2', fullName: 'سارا احمدی', phone: '09120000002' }],
+          onboarding: null,
+          addresses: [],
+        },
+      ]);
+      (prisma as any).gamingCenter.count.mockResolvedValue(1);
+
+      const res = await request(app)
+        .get('/api/v1/platform-admin/verifications?status=NOT_SUBMITTED')
+        .set('Authorization', `Bearer ${platformAdminToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toHaveLength(1);
+      expect(res.body.data[0].id).toBe('unsubmitted_center_unsubmitted_2');
+      expect(res.body.data[0].ownerFullName).toBe('سارا احمدی');
+    });
+
+    it('GET/approve/reject work for unsubmitted_<gcId> and return real record after approval', async () => {
+      (prisma as any).platformAdmin.findUnique = jest.fn().mockResolvedValue(platformAdmin);
+      const unsubmittedCenter = {
+        id: 'center_unsubmitted_3',
+        name: 'گیمنت آلفا',
+        slug: 'alpha-center',
+        verificationStatus: 'NOT_SUBMITTED',
+        rejectionReason: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        manager: { id: 'mgr_3', fullName: 'رضا محمدی', phone: '09120000003' },
+        users: [{ id: 'mgr_3', fullName: 'رضا محمدی', phone: '09120000003' }],
+        onboarding: null,
+        addresses: [],
+      };
+
+      // 1. Details before approval
+      (prisma as any).gamingCenterVerification.findUnique.mockResolvedValueOnce(null);
+      (prisma as any).gamingCenterVerification.findFirst.mockResolvedValueOnce(null);
+      (prisma as any).gamingCenter.findUnique.mockResolvedValueOnce(unsubmittedCenter);
+
+      const detailBefore = await request(app)
+        .get('/api/v1/platform-admin/verifications/unsubmitted_center_unsubmitted_3')
+        .set('Authorization', `Bearer ${platformAdminToken}`);
+
+      expect(detailBefore.status).toBe(200);
+      expect(detailBefore.body.data.id).toBe('unsubmitted_center_unsubmitted_3');
+      expect(detailBefore.body.data.status).toBe('NOT_SUBMITTED');
+
+      // 2. Approve unsubmitted center
+      (prisma as any).gamingCenterVerification.findUnique.mockResolvedValueOnce(null);
+      (prisma as any).gamingCenter.findUnique.mockResolvedValueOnce(unsubmittedCenter);
+      (prisma as any).gamingCenterVerification.findFirst.mockResolvedValueOnce(null);
+      (prisma as any).gamingCenterVerification.create.mockResolvedValueOnce({
+        id: 'verif_created_3',
+        gamingCenterId: 'center_unsubmitted_3',
+        status: 'APPROVED',
+        reviewedAt: new Date(),
+      });
+      (prisma as any).gamingCenter.update.mockResolvedValueOnce({
+        id: 'center_unsubmitted_3',
+        verificationStatus: 'APPROVED',
+      });
+
+      const approveRes = await request(app)
+        .post('/api/v1/platform-admin/verifications/unsubmitted_center_unsubmitted_3/approve')
+        .set('Authorization', `Bearer ${platformAdminToken}`)
+        .send();
+
+      expect(approveRes.status).toBe(200);
+      expect(approveRes.body.data.status).toBe('APPROVED');
+      expect(approveRes.body.data.gamingCenterId).toBe('center_unsubmitted_3');
+
+      // 3. Details re-fetched with unsubmitted_<gcId> returns real approved record
+      (prisma as any).gamingCenterVerification.findUnique.mockResolvedValueOnce(null);
+      (prisma as any).gamingCenterVerification.findFirst.mockResolvedValueOnce({
+        id: 'verif_created_3',
+        gamingCenterId: 'center_unsubmitted_3',
+        status: 'APPROVED',
+        gamingCenter: { id: 'center_unsubmitted_3', name: 'گیمنت آلفا', verificationStatus: 'APPROVED' },
+      });
+
+      const detailAfter = await request(app)
+        .get('/api/v1/platform-admin/verifications/unsubmitted_center_unsubmitted_3')
+        .set('Authorization', `Bearer ${platformAdminToken}`);
+
+      expect(detailAfter.status).toBe(200);
+      expect(detailAfter.body.data.id).toBe('verif_created_3');
+      expect(detailAfter.body.data.status).toBe('APPROVED');
+
+      // 4. Reject unsubmitted center
+      (prisma as any).gamingCenterVerification.findUnique.mockResolvedValueOnce(null);
+      (prisma as any).gamingCenter.findUnique.mockResolvedValueOnce(unsubmittedCenter);
+      (prisma as any).gamingCenterVerification.findFirst.mockResolvedValueOnce(null);
+      (prisma as any).gamingCenterVerification.create.mockResolvedValueOnce({
+        id: 'verif_rejected_3',
+        gamingCenterId: 'center_unsubmitted_3',
+        status: 'REJECTED',
+        rejectionReason: 'نیاز به ارسال پروانه کسب',
+        reviewedAt: new Date(),
+      });
+      (prisma as any).gamingCenter.update.mockResolvedValueOnce({
+        id: 'center_unsubmitted_3',
+        verificationStatus: 'REJECTED',
+      });
+
+      const rejectRes = await request(app)
+        .post('/api/v1/platform-admin/verifications/unsubmitted_center_unsubmitted_3/reject')
+        .set('Authorization', `Bearer ${platformAdminToken}`)
+        .send({ rejectionReason: 'نیاز به ارسال پروانه کسب' });
+
+      expect(rejectRes.status).toBe(200);
+      expect(rejectRes.body.data.status).toBe('REJECTED');
+      expect(rejectRes.body.data.rejectionReason).toBe('نیاز به ارسال پروانه کسب');
+    });
   });
 
   describe('Public Visibility Enforcement Until Verification Approval', () => {

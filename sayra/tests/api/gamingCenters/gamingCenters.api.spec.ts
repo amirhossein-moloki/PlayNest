@@ -665,4 +665,133 @@ describe('POST /api/v1/gamingCenters (Creation & Ownership Architecture)', () =>
     expect(res.status).toBe(400);
     expect(res.body.success).toBe(false);
   });
+
+  describe('Unverified GamingCenter Access Control', () => {
+    const unverifiedCenter = {
+      id: 'center_unverified_1',
+      name: 'گیمنت تازه ثبت',
+      slug: 'new-unverified-center',
+      isActive: true,
+      verificationStatus: 'NOT_SUBMITTED',
+      addresses: [],
+      stations: [],
+      ratings: [],
+      media: [],
+      discounts: [],
+      discountCampaigns: [],
+      settings: null,
+    };
+
+    it('allows authenticated MANAGER to GET their own NOT_SUBMITTED center without public caching', async () => {
+      const managerToken = generateAccessToken({
+        sessionId: 'sess_unverified_mgr',
+        actorId: 'usr_unverified_mgr',
+        actorType: 'USER',
+      });
+
+      (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+        id: 'usr_unverified_mgr',
+        role: 'MANAGER',
+        gamingCenterId: 'center_unverified_1',
+        isActive: true,
+      });
+      (prisma.gamingCenter.findFirst as jest.Mock).mockResolvedValue(unverifiedCenter);
+
+      const res = await request(app)
+        .get('/api/v1/gamingCenters/center_unverified_1')
+        .set('Authorization', `Bearer ${managerToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.id).toBe('center_unverified_1');
+      expect(res.headers['cache-control']).toContain('private, no-store');
+      expect(prisma.gamingCenter.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            OR: [{ id: 'center_unverified_1' }, { slug: 'center_unverified_1' }],
+            isActive: true,
+          },
+        })
+      );
+    });
+
+    it('returns 404 when a MANAGER of center A requests an unverified center B', async () => {
+      const otherManagerToken = generateAccessToken({
+        sessionId: 'sess_other_mgr',
+        actorId: 'usr_other_mgr',
+        actorType: 'USER',
+      });
+
+      (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+        id: 'usr_other_mgr',
+        role: 'MANAGER',
+        gamingCenterId: 'center_other_A',
+        isActive: true,
+      });
+      (prisma.gamingCenter.findFirst as jest.Mock)
+        .mockResolvedValueOnce(unverifiedCenter)
+        .mockResolvedValueOnce(null);
+
+      const res = await request(app)
+        .get('/api/v1/gamingCenters/center_unverified_1')
+        .set('Authorization', `Bearer ${otherManagerToken}`);
+
+      expect(res.status).toBe(404);
+      expect(res.body.success).toBe(false);
+    });
+
+    it('returns 404 for unauthenticated callers fetching an unverified center', async () => {
+      (prisma.gamingCenter.findFirst as jest.Mock).mockResolvedValue(null);
+
+      const res = await request(app).get('/api/v1/gamingCenters/center_unverified_1');
+
+      expect(res.status).toBe(404);
+      expect(prisma.gamingCenter.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            OR: [{ id: 'center_unverified_1' }, { slug: 'center_unverified_1' }],
+            isActive: true,
+            verificationStatus: 'APPROVED',
+          },
+        })
+      );
+    });
+
+    it('allows authenticated MANAGER to PATCH their own NOT_SUBMITTED center', async () => {
+      const managerToken = generateAccessToken({
+        sessionId: 'sess_patch_unverified',
+        actorId: 'usr_patch_unverified',
+        actorType: 'USER',
+      });
+
+      (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+        id: 'usr_patch_unverified',
+        role: 'MANAGER',
+        gamingCenterId: 'center_unverified_1',
+        isActive: true,
+      });
+      (prisma.gamingCenter.findFirst as jest.Mock).mockResolvedValueOnce(unverifiedCenter);
+      (prisma.gamingCenter.update as jest.Mock).mockResolvedValue({
+        ...unverifiedCenter,
+        name: 'گیمنت ویرایش شده',
+      });
+
+      const res = await request(app)
+        .patch('/api/v1/gamingCenters/center_unverified_1')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ name: 'گیمنت ویرایش شده' });
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.name).toBe('گیمنت ویرایش شده');
+      expect(prisma.gamingCenter.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            OR: [{ id: 'center_unverified_1' }, { slug: 'center_unverified_1' }],
+            isActive: true,
+          },
+        })
+      );
+    });
+  });
 });

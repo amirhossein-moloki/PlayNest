@@ -9,6 +9,91 @@ import { invalidateTenantCache } from '../../common/utils/tenantCache';
 import { invalidateAllPublicDiscoveryCaches } from '../../common/utils/publicCache';
 import { recordGamingCenterChangeEvent } from '../integrations/outbox.service';
 
+const UNSUBMITTED_VERIFICATION_PREFIX = 'unsubmitted_';
+
+function extractUnsubmittedCenterId(id: string): string | null {
+  if (!id.startsWith(UNSUBMITTED_VERIFICATION_PREFIX)) {
+    return null;
+  }
+  const centerId = id.slice(UNSUBMITTED_VERIFICATION_PREFIX.length);
+  return centerId.length > 0 ? centerId : null;
+}
+
+function extractApplicantInfo(center: any) {
+  const manager = center?.manager ?? (Array.isArray(center?.users) ? center.users[0] : null);
+  return {
+    ownerFullName: manager?.fullName ?? center?.onboarding?.managerFullName ?? null,
+    phoneNumber: manager?.phone ?? center?.onboarding?.managerPhone ?? null,
+  };
+}
+
+function toSyntheticUnsubmittedVerification(center: any) {
+  const { ownerFullName, phoneNumber } = extractApplicantInfo(center);
+  const users = Array.isArray(center?.users) && center.users.length > 0
+    ? center.users
+    : (center?.manager ? [center.manager] : []);
+
+  return {
+    id: `${UNSUBMITTED_VERIFICATION_PREFIX}${center.id}`,
+    gamingCenterId: center.id,
+    status: GamingCenterVerificationStatus.NOT_SUBMITTED,
+    ownerFullName,
+    phoneNumber,
+    gamingCenterName: center.name,
+    businessLicenseUrl: '',
+    nationalCardUrl: null,
+    idWithSelfieUrl: null,
+    reviewerAdminId: null,
+    reviewerAdmin: null,
+    rejectionReason: center.rejectionReason ?? null,
+    reviewedAt: null,
+    createdAt: center.createdAt,
+    updatedAt: center.updatedAt,
+    gamingCenter: {
+      id: center.id,
+      name: center.name,
+      slug: center.slug,
+      verificationStatus: center.verificationStatus,
+      addresses: center.addresses || [],
+      users,
+    },
+  };
+}
+
+async function resolveVerificationTarget(id: string) {
+  const verification = await VerificationRepo.findById(id);
+  if (verification) {
+    return {
+      targetCenterId: verification.gamingCenterId as string,
+      existingVerificationId: verification.id as string,
+      ownerFullName: (verification.ownerFullName ?? null) as string | null,
+      phoneNumber: (verification.phoneNumber ?? null) as string | null,
+      gamingCenterName: (verification.gamingCenterName ?? null) as string | null,
+    };
+  }
+
+  const centerId = extractUnsubmittedCenterId(id);
+  if (!centerId) {
+    throw new AppError('Verification request not found', httpStatus.NOT_FOUND);
+  }
+
+  const center = await VerificationRepo.findGamingCenterForVerification(centerId);
+  if (!center) {
+    throw new AppError('Verification request not found', httpStatus.NOT_FOUND);
+  }
+
+  const latestExisting = await VerificationRepo.findLatestByGamingCenterId(center.id);
+  const { ownerFullName, phoneNumber } = extractApplicantInfo(center);
+
+  return {
+    targetCenterId: center.id as string,
+    existingVerificationId: (latestExisting?.id ?? null) as string | null,
+    ownerFullName,
+    phoneNumber,
+    gamingCenterName: (center.name ?? null) as string | null,
+  };
+}
+
 export const VerificationStation = {
   /**
    * Submit verification documents by GamingCenter Manager/Admin
@@ -155,14 +240,51 @@ export const VerificationStation = {
     }
 
     const skip = (query.page - 1) * query.limit;
-    const { items, total } = await VerificationRepo.listVerifications({
-      where,
-      skip,
-      take: query.limit,
-    });
+    const includeUnsubmitted =
+      !query.status || query.status === GamingCenterVerificationStatus.NOT_SUBMITTED;
+
+    if (!includeUnsubmitted) {
+      const { items, total } = await VerificationRepo.listVerifications({
+        where,
+        skip,
+        take: query.limit,
+      });
+
+      return {
+        items,
+        pagination: {
+          page: query.page,
+          limit: query.limit,
+          totalItems: total,
+          totalPages: Math.ceil(total / query.limit) || 1,
+        },
+      };
+    }
+
+    const windowSize = skip + query.limit;
+    const [realResult, unsubmittedResult] = await Promise.all([
+      VerificationRepo.listVerifications({
+        where,
+        skip: 0,
+        take: windowSize,
+      }),
+      VerificationRepo.listUnsubmittedGamingCenters({
+        skip: 0,
+        take: windowSize,
+      }),
+    ]);
+
+    const syntheticItems = unsubmittedResult.items.map(toSyntheticUnsubmittedVerification);
+    const getCreatedTime = (entry: any) =>
+      entry?.createdAt ? new Date(entry.createdAt).getTime() || 0 : 0;
+
+    const combined = [...realResult.items, ...syntheticItems].sort(
+      (a, b) => getCreatedTime(b) - getCreatedTime(a)
+    );
+    const total = realResult.total + unsubmittedResult.total;
 
     return {
-      items,
+      items: combined.slice(skip, skip + query.limit),
       pagination: {
         page: query.page,
         limit: query.limit,
@@ -177,10 +299,24 @@ export const VerificationStation = {
    */
   async getVerificationDetails(id: string) {
     const verification = await VerificationRepo.findById(id);
-    if (!verification) {
-      throw new AppError('Verification request not found', httpStatus.NOT_FOUND);
+    if (verification) {
+      return verification;
     }
-    return verification;
+
+    const centerId = extractUnsubmittedCenterId(id);
+    if (centerId) {
+      const latest = await VerificationRepo.findLatestWithCenterByGamingCenterId(centerId);
+      if (latest) {
+        return latest;
+      }
+
+      const center = await VerificationRepo.findGamingCenterForVerification(centerId);
+      if (center) {
+        return toSyntheticUnsubmittedVerification(center);
+      }
+    }
+
+    throw new AppError('Verification request not found', httpStatus.NOT_FOUND);
   },
 
   /**
@@ -193,26 +329,39 @@ export const VerificationStation = {
     context?: { ip?: string; userAgent?: string },
     sayraBaseline?: { sayraRating?: number; sayraReviewComment?: string }
   ) {
-    const verification = await VerificationRepo.findById(id);
-    if (!verification) {
-      throw new AppError('Verification request not found', httpStatus.NOT_FOUND);
-    }
-
+    const target = await resolveVerificationTarget(id);
     const now = new Date();
 
     const updated = await VerificationRepo.transaction(async (tx: any) => {
-      const record = await tx.gamingCenterVerification.update({
-        where: { id },
-        data: {
-          status: GamingCenterVerificationStatus.APPROVED,
-          reviewerAdminId: adminId,
-          reviewedAt: now,
-          rejectionReason: null,
-        },
-      });
+      let record;
+      if (target.existingVerificationId) {
+        record = await tx.gamingCenterVerification.update({
+          where: { id: target.existingVerificationId },
+          data: {
+            status: GamingCenterVerificationStatus.APPROVED,
+            reviewerAdminId: adminId,
+            reviewedAt: now,
+            rejectionReason: null,
+          },
+        });
+      } else {
+        record = await tx.gamingCenterVerification.create({
+          data: {
+            gamingCenterId: target.targetCenterId,
+            ownerFullName: target.ownerFullName,
+            phoneNumber: target.phoneNumber,
+            gamingCenterName: target.gamingCenterName,
+            businessLicenseUrl: '',
+            status: GamingCenterVerificationStatus.APPROVED,
+            reviewerAdminId: adminId,
+            reviewedAt: now,
+            rejectionReason: null,
+          },
+        });
+      }
 
       await tx.gamingCenter.update({
-        where: { id: verification.gamingCenterId },
+        where: { id: target.targetCenterId },
         data: {
           verificationStatus: GamingCenterVerificationStatus.APPROVED,
           verifiedAt: now,
@@ -234,10 +383,10 @@ export const VerificationStation = {
       return record;
     });
 
-    void invalidateTenantCache(verification.gamingCenterId);
+    void invalidateTenantCache(target.targetCenterId);
     void invalidateAllPublicDiscoveryCaches();
     void recordGamingCenterChangeEvent({
-      gamingCenterId: verification.gamingCenterId,
+      gamingCenterId: target.targetCenterId,
       eventType: 'GAMING_CENTER_STATUS_CHANGED',
       changedFields:
         sayraBaseline?.sayraRating !== undefined
@@ -248,15 +397,15 @@ export const VerificationStation = {
 
     if (actor) {
       await auditService.log(
-        verification.gamingCenterId,
+        target.targetCenterId,
         actor,
         'SALON_UPDATE',
-        { name: 'GamingCenterVerification', id },
+        { name: 'GamingCenterVerification', id: updated.id },
         {
           new: {
             action: 'VERIFICATION_APPROVED',
             adminId,
-            gamingCenterId: verification.gamingCenterId,
+            gamingCenterId: target.targetCenterId,
           },
         },
         context
@@ -266,7 +415,7 @@ export const VerificationStation = {
     return {
       success: true,
       status: updated.status,
-      gamingCenterId: verification.gamingCenterId,
+      gamingCenterId: target.targetCenterId,
       reviewedAt: updated.reviewedAt,
       message: 'احراز هویت گیم‌نت با موفقیت تأیید شد.',
     };
@@ -282,26 +431,39 @@ export const VerificationStation = {
     actor?: { id: string; actorType: SessionActorType },
     context?: { ip?: string; userAgent?: string }
   ) {
-    const verification = await VerificationRepo.findById(id);
-    if (!verification) {
-      throw new AppError('Verification request not found', httpStatus.NOT_FOUND);
-    }
-
+    const target = await resolveVerificationTarget(id);
     const now = new Date();
 
     const updated = await VerificationRepo.transaction(async (tx: any) => {
-      const record = await tx.gamingCenterVerification.update({
-        where: { id },
-        data: {
-          status: GamingCenterVerificationStatus.REJECTED,
-          reviewerAdminId: adminId,
-          reviewedAt: now,
-          rejectionReason,
-        },
-      });
+      let record;
+      if (target.existingVerificationId) {
+        record = await tx.gamingCenterVerification.update({
+          where: { id: target.existingVerificationId },
+          data: {
+            status: GamingCenterVerificationStatus.REJECTED,
+            reviewerAdminId: adminId,
+            reviewedAt: now,
+            rejectionReason,
+          },
+        });
+      } else {
+        record = await tx.gamingCenterVerification.create({
+          data: {
+            gamingCenterId: target.targetCenterId,
+            ownerFullName: target.ownerFullName,
+            phoneNumber: target.phoneNumber,
+            gamingCenterName: target.gamingCenterName,
+            businessLicenseUrl: '',
+            status: GamingCenterVerificationStatus.REJECTED,
+            reviewerAdminId: adminId,
+            reviewedAt: now,
+            rejectionReason,
+          },
+        });
+      }
 
       await tx.gamingCenter.update({
-        where: { id: verification.gamingCenterId },
+        where: { id: target.targetCenterId },
         data: {
           verificationStatus: GamingCenterVerificationStatus.REJECTED,
           rejectionReason,
@@ -312,10 +474,10 @@ export const VerificationStation = {
       return record;
     });
 
-    void invalidateTenantCache(verification.gamingCenterId);
+    void invalidateTenantCache(target.targetCenterId);
     void invalidateAllPublicDiscoveryCaches();
     void recordGamingCenterChangeEvent({
-      gamingCenterId: verification.gamingCenterId,
+      gamingCenterId: target.targetCenterId,
       eventType: 'GAMING_CENTER_STATUS_CHANGED',
       changedFields: ['verificationStatus'],
       metadata: { verificationStatus: 'REJECTED' },
@@ -323,15 +485,15 @@ export const VerificationStation = {
 
     if (actor) {
       await auditService.log(
-        verification.gamingCenterId,
+        target.targetCenterId,
         actor,
         'SALON_UPDATE',
-        { name: 'GamingCenterVerification', id },
+        { name: 'GamingCenterVerification', id: updated.id },
         {
           new: {
             action: 'VERIFICATION_REJECTED',
             adminId,
-            gamingCenterId: verification.gamingCenterId,
+            gamingCenterId: target.targetCenterId,
             rejectionReason,
           },
         },
@@ -342,7 +504,7 @@ export const VerificationStation = {
     return {
       success: true,
       status: updated.status,
-      gamingCenterId: verification.gamingCenterId,
+      gamingCenterId: target.targetCenterId,
       rejectionReason: updated.rejectionReason,
       reviewedAt: updated.reviewedAt,
       message: 'درخواست احراز هویت رد شد.',

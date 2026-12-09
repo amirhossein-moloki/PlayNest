@@ -9,7 +9,7 @@ import redis from '../../config/redis';
 import logger from '../../config/logger';
 import { SessionActorType, UserRole } from '@prisma/client';
 import { ADMIN_CONSTANTS } from '../../platform-admin/config/admin.constants';
-import { CachedActorProfile } from '../../types/express';
+import { CachedActorProfile, RequestActor } from '../../types/express';
 
 const AUTH_CACHE_TTL_SECONDS = 60;
 
@@ -444,44 +444,11 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
   next();
 };
 
-export const optionalAuth = async (req: Request, res: Response, next: NextFunction) => {
-  const authHeader = req.headers.authorization;
-  let actorId: string | undefined;
-  let actorType: SessionActorType | undefined;
-  let sessionId: string | undefined;
-
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.split(' ')[1];
-    const payload = verifyToken(token, env.JWT_ACCESS_SECRET);
-    if (
-      payload &&
-      payload.actorId &&
-      payload.actorType &&
-      (!payload.tokenType || payload.tokenType === 'ACCESS')
-    ) {
-      if (payload.actorType === SessionActorType.PLATFORM_ADMIN && payload.mfaVerified !== true) {
-        return next();
-      }
-      actorId = payload.actorId;
-      actorType = payload.actorType;
-      sessionId = payload.sessionId;
-    }
-  }
-
-  if (!actorId || !actorType) {
-    return next();
-  }
-
-  if (actorType === SessionActorType.PLATFORM_ADMIN) {
-    if (await isSessionRevokedInCache(sessionId)) {
-      return next();
-    }
-    const sessionValid = await verifyPlatformAdminSessionRecord(sessionId, actorId);
-    if (!sessionValid) {
-      return next();
-    }
-  }
-
+async function resolveOptionalActorRecord(
+  actorId: string,
+  actorType: SessionActorType,
+  sessionId?: string
+): Promise<{ actor: RequestActor; profile?: CachedActorProfile } | null> {
   const cacheKey = getActorCacheKey(actorId, actorType);
   let cachedActor: CachedActor | null = null;
 
@@ -502,23 +469,23 @@ export const optionalAuth = async (req: Request, res: Response, next: NextFuncti
         cachedActor.totpSetupCompleted === true);
 
     if (cachedActor.isActive !== false && isAdminAllowed) {
-      req.actor = {
-        id: cachedActor.id,
-        actorId: cachedActor.actorId,
-        role: cachedActor.role,
-        gamingCenterId: cachedActor.gamingCenterId,
-        actorType: cachedActor.actorType,
-        sessionId: sessionId as string | undefined,
-        isSuperuser: cachedActor.isSuperuser,
-        ...(cachedActor.actorType === SessionActorType.PLATFORM_ADMIN
-          ? { mfaVerified: true, username: cachedActor.username ?? null }
-          : {}),
+      return {
+        actor: {
+          id: cachedActor.id,
+          actorId: cachedActor.actorId,
+          role: cachedActor.role,
+          gamingCenterId: cachedActor.gamingCenterId,
+          actorType: cachedActor.actorType,
+          sessionId: sessionId as string | undefined,
+          isSuperuser: cachedActor.isSuperuser,
+          ...(cachedActor.actorType === SessionActorType.PLATFORM_ADMIN
+            ? { mfaVerified: true, username: cachedActor.username ?? null }
+            : {}),
+        },
+        ...(cachedActor.profile ? { profile: cachedActor.profile } : {}),
       };
-      if (cachedActor.profile) {
-        req.actorProfile = cachedActor.profile;
-      }
     }
-    return next();
+    return null;
   }
 
   // Cache Miss - Query database
@@ -580,24 +547,117 @@ export const optionalAuth = async (req: Request, res: Response, next: NextFuncti
         logger.warn({ error, actorId }, 'Redis write error in optionalAuth');
       }
 
-      req.actor = {
-        id: user.id,
-        actorId,
-        role,
-        gamingCenterId,
-        actorType,
-        sessionId: sessionId as string | undefined,
-        isSuperuser: isSuperuser ? true : undefined,
-        ...(actorType === 'PLATFORM_ADMIN'
-          ? { mfaVerified: true, username: adminUsername ?? null }
-          : {}),
+      return {
+        actor: {
+          id: user.id,
+          actorId,
+          role,
+          gamingCenterId,
+          actorType,
+          sessionId: sessionId as string | undefined,
+          isSuperuser: isSuperuser ? true : undefined,
+          ...(actorType === 'PLATFORM_ADMIN'
+            ? { mfaVerified: true, username: adminUsername ?? null }
+            : {}),
+        },
+        ...(profile ? { profile } : {}),
       };
-      if (profile) {
-        req.actorProfile = profile;
-      }
     }
   } catch (dbErr) {
     logger.warn({ dbErr, actorId }, 'DB query error in optionalAuth');
+  }
+
+  return null;
+}
+
+export async function resolveOptionalActor(req: Request): Promise<RequestActor | null> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return null;
+  }
+
+  try {
+    const token = authHeader.slice(7).trim();
+    const payload = verifyToken(token, env.JWT_ACCESS_SECRET);
+    if (
+      !payload ||
+      !payload.actorId ||
+      !payload.actorType ||
+      (payload.tokenType && payload.tokenType !== 'ACCESS')
+    ) {
+      return null;
+    }
+
+    if (payload.actorType === SessionActorType.PLATFORM_ADMIN && payload.mfaVerified !== true) {
+      return null;
+    }
+
+    if (payload.sessionId && (await isSessionRevokedInCache(payload.sessionId))) {
+      return null;
+    }
+
+    if (payload.actorType === SessionActorType.PLATFORM_ADMIN) {
+      const sessionValid = await verifyPlatformAdminSessionRecord(payload.sessionId, payload.actorId);
+      if (!sessionValid) {
+        return null;
+      }
+    }
+
+    const resolved = await resolveOptionalActorRecord(
+      payload.actorId,
+      payload.actorType,
+      payload.sessionId
+    );
+    return resolved?.actor ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export const optionalAuth = async (req: Request, res: Response, next: NextFunction) => {
+  const authHeader = req.headers.authorization;
+  let actorId: string | undefined;
+  let actorType: SessionActorType | undefined;
+  let sessionId: string | undefined;
+
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.split(' ')[1];
+    const payload = verifyToken(token, env.JWT_ACCESS_SECRET);
+    if (
+      payload &&
+      payload.actorId &&
+      payload.actorType &&
+      (!payload.tokenType || payload.tokenType === 'ACCESS')
+    ) {
+      if (payload.actorType === SessionActorType.PLATFORM_ADMIN && payload.mfaVerified !== true) {
+        return next();
+      }
+      actorId = payload.actorId;
+      actorType = payload.actorType;
+      sessionId = payload.sessionId;
+    }
+  }
+
+  if (!actorId || !actorType) {
+    return next();
+  }
+
+  if (actorType === SessionActorType.PLATFORM_ADMIN) {
+    if (await isSessionRevokedInCache(sessionId)) {
+      return next();
+    }
+    const sessionValid = await verifyPlatformAdminSessionRecord(sessionId, actorId);
+    if (!sessionValid) {
+      return next();
+    }
+  }
+
+  const resolved = await resolveOptionalActorRecord(actorId, actorType, sessionId);
+  if (resolved) {
+    req.actor = resolved.actor;
+    if (resolved.profile) {
+      req.actorProfile = resolved.profile;
+    }
   }
 
   return next();
