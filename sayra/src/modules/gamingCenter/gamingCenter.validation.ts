@@ -1,15 +1,21 @@
 import { z } from 'zod';
-import { GamePlayMode } from '@prisma/client';
+import { GamePlayMode, GamingCenterFeature } from '@prisma/client';
 import { zodGameStationTypeOptional } from '../../common/utils/station-type';
 import { baseFilterSchema, parseOptionalBoolean } from '../../common/validators/query.validators';
 import { isValidCoordinatePair, parseSearchDeviceAlias } from '../../common/utils/searchText';
 import { gamingCenterSlugSchema } from '../../common/utils/gamingCenterSlug';
+import {
+  ALLOWED_PUBLIC_AMENITIES,
+  parseFeatureQueryTokens,
+} from '../../common/utils/gamingCenterFeatures';
 
 export const createGamingCenterSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters long'),
   slug: gamingCenterSlugSchema,
   ownerId: z.string().min(1, 'Owner ID is required'),
   games: z.array(z.string()).max(100, 'Games list cannot exceed 100 items').optional().default([]),
+  features: z.array(z.nativeEnum(GamingCenterFeature)).optional(),
+  hasFoodService: z.boolean().optional(),
 });
 
 export const updateGamingCenterSchema = z.object({
@@ -17,7 +23,29 @@ export const updateGamingCenterSchema = z.object({
   slug: gamingCenterSlugSchema.optional(),
   isActive: z.boolean().optional(),
   games: z.array(z.string()).max(100, 'Games list cannot exceed 100 items').optional(),
+  features: z.array(z.nativeEnum(GamingCenterFeature)).optional(),
+  hasFoodService: z.boolean().optional(),
 });
+
+export const updateGamingCenterFeaturesSchema = z
+  .object({
+    features: z.array(z.nativeEnum(GamingCenterFeature)).optional(),
+    enable: z.array(z.nativeEnum(GamingCenterFeature)).optional(),
+    disable: z.array(z.nativeEnum(GamingCenterFeature)).optional(),
+    hasFoodService: z.boolean().optional(),
+  })
+  .refine(
+    (data) =>
+      data.features !== undefined ||
+      data.enable !== undefined ||
+      data.disable !== undefined ||
+      data.hasFoodService !== undefined,
+    {
+      message: 'At least one of features, enable, disable, or hasFoodService must be provided',
+    }
+  );
+
+export type UpdateGamingCenterFeaturesInput = z.infer<typeof updateGamingCenterFeaturesSchema>;
 
 export const ALLOWED_GAMING_CENTER_INCLUDES = ['addresses', 'stations', 'ratings', 'settings', 'media', 'discounts'] as const;
 export type GamingCenterIncludeField = (typeof ALLOWED_GAMING_CENTER_INCLUDES)[number];
@@ -39,6 +67,7 @@ export const ALLOWED_GAMING_CENTER_FIELDS = [
   'hourlyRate',
   'vipHourlyRate',
   'hasFoodService',
+  'features',
   'games',
   'createdAt',
   'updatedAt',
@@ -124,13 +153,13 @@ export const listGamingCentersSchema = baseFilterSchema
     maxPrice: z.coerce.number().min(0).optional(),
     hasFoodService: parseOptionalBoolean(),
     isVip: parseOptionalBoolean(),
+    features: z.preprocess(
+      parseFeatureQueryTokens,
+      z.array(z.nativeEnum(GamingCenterFeature)).optional()
+    ),
     amenities: z.preprocess(
       parseCommaStrings,
-      z
-        .array(
-          z.enum(['food_service', 'vip', 'online_booking', 'online_games', 'extra_controllers'])
-        )
-        .optional()
+      z.array(z.enum(ALLOWED_PUBLIC_AMENITIES)).optional()
     ),
     minRating: z.coerce.number().min(0).max(5).optional(),
     isOpen: parseOptionalBoolean(),

@@ -22,6 +22,9 @@ onboardingRouter.put('/:id/working-hours', publicApiRateLimiter, asyncHandler(On
 // 4. Media
 onboardingRouter.put('/:id/media', publicApiRateLimiter, asyncHandler(OnboardingController.updateMedia));
 
+// 4b. Features (amenities)
+onboardingRouter.put('/:id/features', publicApiRateLimiter, asyncHandler(OnboardingController.updateFeatures));
+
 // 5. Preview
 onboardingRouter.get('/:id/preview', publicApiRateLimiter, asyncHandler(OnboardingController.getPreview));
 

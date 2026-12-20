@@ -1,17 +1,14 @@
-import { GamePlayMode, GameStationType } from '@prisma/client';
+import { GamePlayMode, GameStationType, GamingCenterFeature } from '@prisma/client';
 import { z } from 'zod';
 import { zodGameStationTypeOptional } from '../../common/utils/station-type';
 import { parseOptionalBoolean } from '../../common/validators/query.validators';
 import { isValidCoordinatePair, parseSearchDeviceAlias } from '../../common/utils/searchText';
-import { PublicAmenityKey } from './public-gamecenters.types';
+import {
+  ALLOWED_PUBLIC_AMENITIES,
+  parseFeatureQueryTokens,
+} from '../../common/utils/gamingCenterFeatures';
 
-export const ALLOWED_PUBLIC_AMENITIES: readonly PublicAmenityKey[] = [
-  'food_service',
-  'vip',
-  'online_booking',
-  'online_games',
-  'extra_controllers',
-] as const;
+export { ALLOWED_PUBLIC_AMENITIES };
 
 export const MAX_BATCH_GAMECENTER_IDS = 50;
 
@@ -63,12 +60,16 @@ export const listPublicGameCentersQuerySchema = z
     status: z.enum(['active', 'open_now']).optional().default('active'),
     isOpen: parseOptionalBoolean(),
     deviceType: searchDeviceTypeOptional() as z.ZodType<GameStationType | undefined>,
+    features: z.preprocess(
+      parseFeatureQueryTokens,
+      z.array(z.nativeEnum(GamingCenterFeature)).optional()
+    ),
     amenities: z.preprocess(
       (val) => {
         const parsed = parseOptionalCommaArray(val);
         return parsed ? parsed.map((item) => item.toLowerCase()) : undefined;
       },
-      z.array(z.enum(['food_service', 'vip', 'online_booking', 'online_games', 'extra_controllers'])).optional()
+      z.array(z.enum(ALLOWED_PUBLIC_AMENITIES)).optional()
     ),
     search: optionalTrimmedString,
     q: optionalTrimmedString,
@@ -129,12 +130,16 @@ export const rankingsQuerySchema = z.object({
   neighborhood: optionalTrimmedString,
   district: optionalTrimmedString,
   deviceType: searchDeviceTypeOptional() as z.ZodType<GameStationType | undefined>,
+  features: z.preprocess(
+    parseFeatureQueryTokens,
+    z.array(z.nativeEnum(GamingCenterFeature)).optional()
+  ),
   amenities: z.preprocess(
     (val) => {
       const parsed = parseOptionalCommaArray(val);
       return parsed ? parsed.map((item) => item.toLowerCase()) : undefined;
     },
-    z.array(z.enum(['food_service', 'vip', 'online_booking', 'online_games', 'extra_controllers'])).optional()
+    z.array(z.enum(ALLOWED_PUBLIC_AMENITIES)).optional()
   ),
   game: optionalTrimmedString,
   gameId: optionalTrimmedString,

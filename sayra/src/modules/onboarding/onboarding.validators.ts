@@ -1,9 +1,12 @@
 import { z } from 'zod';
+import { GamingCenterFeature } from '@prisma/client';
 
 export const startOnboardingSchema = z.object({
   gameCenterName: z.string().min(2, 'Name must be at least 2 characters'),
   managerFullName: z.string().min(2, 'Manager full name is required'),
   managerPhone: z.string().regex(/^(\+98|0)?9\d{9}$/, 'Invalid Iranian phone number'),
+  features: z.array(z.nativeEnum(GamingCenterFeature)).optional(),
+  hasFoodService: z.boolean().optional(),
 });
 
 export const verifyOnboardingOtpSchema = z.object({
@@ -29,6 +32,11 @@ export const updateWorkingHoursSchema = z.object({
 export const updateMediaSchema = z.object({
   logoMediaId: z.string().optional().nullable(),
   galleryMediaIds: z.array(z.string()).default([]),
+});
+
+export const updateFeaturesSchema = z.object({
+  features: z.array(z.nativeEnum(GamingCenterFeature)).optional(),
+  hasFoodService: z.boolean().optional(),
 });
 
 export const completeOnboardingSchema = z.object({

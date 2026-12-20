@@ -1,7 +1,15 @@
 import { prisma } from '../../config/prisma';
 import { CreateGamingCenterInput, UpdateGamingCenterInput, GamingCenterListItem, GamingCenterPricing, DeviceTypeCounts } from './gamingCenter.types';
 import { toPublicStationType } from '../../common/utils/station-type';
-import { Prisma, GameStation, GameStationType, GamePlayMode, Rating, Settings, Address, DiscountValueType, GamingCenterVerificationStatus } from '@prisma/client';
+import { Prisma, GameStation, GameStationType, GamePlayMode, GamingCenterFeature, Rating, Settings, Address, DiscountValueType, GamingCenterVerificationStatus } from '@prisma/client';
+import {
+  buildAmenityWhereConditions,
+  buildHasFoodServiceWhereCondition,
+  deriveGamingCenterAmenities,
+  normalizeCenterFeatures,
+  resolveCreateFeaturesAndFoodService,
+  resolveUpdateFeaturesAndFoodService,
+} from '../../common/utils/gamingCenterFeatures';
 import { ListGamingCentersQuery, GetGamingCenterDetailsQuery } from './gamingCenter.validation';
 import { getPaginationParams, formatPaginatedResult } from '../../common/utils/pagination';
 import { resolveCancellationWindowMinutes } from '../reservation/reservation.validation';
@@ -481,12 +489,28 @@ export function transformGamingCenter(
     activeClosure,
   } = resolveActiveClosureSummary(gc.closures);
 
+  const normalizedFeatures = normalizeCenterFeatures(gc.features, gc.hasFoodService);
+  const hasFoodService =
+    normalizedFeatures.includes(GamingCenterFeature.FOOD_SERVICE) || Boolean(gc.hasFoodService);
+  const amenities = deriveGamingCenterAmenities({
+    features: normalizedFeatures,
+    hasFoodService,
+    vipHourlyRate: gc.vipHourlyRate,
+    stations,
+    settings,
+    centerGames: gc.centerGames,
+    stationExtraControllers: gc.stationExtraControllers,
+  });
+
   return {
     id: gc.id,
     name: gc.name,
     isActive: gc.isActive,
     slug: gc.slug,
     description: gc.description,
+    hasFoodService,
+    features: normalizedFeatures,
+    amenities,
     pcCount: finalPcCount,
     consoleCount: finalConsoleCount,
     ps4: hasPs4,
@@ -559,6 +583,14 @@ export const gamingCenterRepository = {
       slug: data.slug,
       games: data.games || [],
     };
+    if (data.features !== undefined || data.hasFoodService !== undefined) {
+      const { features, hasFoodService } = resolveCreateFeaturesAndFoodService({
+        features: data.features,
+        hasFoodService: data.hasFoodService,
+      });
+      createData.features = features;
+      createData.hasFoodService = hasFoodService;
+    }
     return client.gamingCenter.create({
       data: createData,
     });
@@ -896,6 +928,7 @@ export const gamingCenterRepository = {
       maxPrice,
       hasFoodService,
       isVip,
+      features,
       amenities,
       minRating,
       isOpen,
@@ -969,7 +1002,11 @@ export const gamingCenterRepository = {
     }
 
     if (hasFoodService !== undefined) {
-      where.hasFoodService = hasFoodService;
+      andConditions.push(buildHasFoodServiceWhereCondition(hasFoodService));
+    }
+
+    if (features && features.length > 0) {
+      andConditions.push({ features: { hasEvery: features } });
     }
 
     if (isVip === true) {
@@ -982,32 +1019,11 @@ export const gamingCenterRepository = {
     }
 
     if (amenities && amenities.length > 0) {
-      for (const amenity of amenities) {
-        switch (amenity) {
-          case 'food_service':
-            where.hasFoodService = true;
-            break;
-          case 'vip':
-            andConditions.push({
-              OR: [
-                { vipHourlyRate: { not: null } },
-                { stations: { some: { isActive: true, isVip: true } } },
-              ],
-            });
-            break;
-          case 'online_booking':
-            andConditions.push({ settings: { allowOnlineBooking: true } });
-            break;
-          case 'online_games':
-            if (typeof prisma.gamingCenterGame?.findMany === 'function') {
-              andConditions.push({ centerGames: { some: { playMode: GamePlayMode.ONLINE } } });
-            }
-            break;
-          case 'extra_controllers':
-            andConditions.push({ stationExtraControllers: { some: { isActive: true } } });
-            break;
-        }
-      }
+      andConditions.push(
+        ...buildAmenityWhereConditions(amenities, {
+          checkCenterGames: typeof prisma.gamingCenterGame?.findMany === 'function',
+        })
+      );
     }
 
     const effectiveMinRate = minHourlyRate !== undefined ? minHourlyRate : minPrice;
@@ -1085,6 +1101,7 @@ export const gamingCenterRepository = {
         hasGameFilter ||
         isVip !== undefined ||
         (lat !== undefined && lng !== undefined) ||
+        (features && features.length > 0) ||
         (amenities && amenities.length > 0) ||
         sortBy === 'rating' ||
         sortBy === 'bayesian' ||
@@ -1637,9 +1654,37 @@ export const gamingCenterRepository = {
 
   async update(id: string, data: UpdateGamingCenterInput, tx?: Prisma.TransactionClient) {
     const client = tx || prisma;
+    const updatePayload: Prisma.GamingCenterUpdateInput = { ...data };
+
+    if (data.features !== undefined || data.hasFoodService !== undefined) {
+      let existingFeatures: GamingCenterFeature[] = [];
+      if (data.features === undefined) {
+        const existing = await client.gamingCenter.findUnique({
+          where: { id },
+          select: { features: true, hasFoodService: true },
+        });
+        existingFeatures = normalizeCenterFeatures(existing?.features, existing?.hasFoodService);
+      }
+
+      const resolved = resolveUpdateFeaturesAndFoodService(
+        {
+          features: data.features,
+          hasFoodService: data.hasFoodService,
+        },
+        existingFeatures
+      );
+
+      if (resolved.features !== undefined) {
+        updatePayload.features = resolved.features;
+      }
+      if (resolved.hasFoodService !== undefined) {
+        updatePayload.hasFoodService = resolved.hasFoodService;
+      }
+    }
+
     return client.gamingCenter.update({
       where: { id },
-      data,
+      data: updatePayload,
     });
   },
 

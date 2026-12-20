@@ -32,6 +32,7 @@ export const SearchController = {
       lng: query.lng,
       radiusKm: query.radiusKm,
       deviceTypes: query.deviceTypes?.slice().sort().join(','),
+      features: query.features?.slice().sort().join(','),
       amenities: query.amenities?.slice().sort().join(','),
       hasFoodService: query.hasFoodService,
       isVip: query.isVip,

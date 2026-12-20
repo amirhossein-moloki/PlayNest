@@ -107,8 +107,26 @@ map $http_x_ssr_secret $limit_key {
     "${INTERNAL_SSR_SECRET}"             "";
     default                              $binary_remote_addr;
 }
+# Do not rate-limit CORS preflight OPTIONS requests on auth/token endpoints
+map $request_method $auth_limit_key {
+    OPTIONS "";
+    default $binary_remote_addr;
+}
+# Blog API CORS origin allowlist for Nginx-generated error responses (413/429/502/503/504)
+map $http_origin $blog_api_cors_origin {
+    default                              "";
+    "https://${PLAYNEST_DOMAIN}"         $http_origin;
+    "https://www.${PLAYNEST_DOMAIN}"     $http_origin;
+    "https://admin.${PLAYNEST_DOMAIN}"   $http_origin;
+    "https://${BLOG_DOMAIN}"             $http_origin;
+    "https://${API_DOMAIN}"              $http_origin;
+}
+map $blog_api_cors_origin $blog_api_cors_credentials {
+    ""      "";
+    default "true";
+}
 limit_req_zone $limit_key zone=api_limit:10m rate=60r/s;
-limit_req_zone $binary_remote_addr zone=auth_admin_limit:10m rate=2r/s;
+limit_req_zone $auth_limit_key zone=auth_admin_limit:10m rate=2r/s;
 limit_req_status 429;
 
 # ----------------------------------------------------------------------
@@ -208,18 +226,158 @@ server {
         proxy_read_timeout 60s;
     }
 
+    location @blog_api_error_413 {
+        default_type application/json;
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        add_header Cache-Control "private, no-store, no-cache, must-revalidate" always;
+        add_header Pragma "no-cache" always;
+        add_header Access-Control-Allow-Origin $blog_api_cors_origin always;
+        add_header Access-Control-Allow-Credentials $blog_api_cors_credentials always;
+        add_header Vary "Origin" always;
+        return 413 '{"data":null,"detail":"Request payload is too large.","code":"PAYLOAD_TOO_LARGE","messagesList":["Request payload is too large."]}';
+    }
+
+    location @blog_api_error_429 {
+        default_type application/json;
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        add_header Cache-Control "private, no-store, no-cache, must-revalidate" always;
+        add_header Pragma "no-cache" always;
+        add_header Access-Control-Allow-Origin $blog_api_cors_origin always;
+        add_header Access-Control-Allow-Credentials $blog_api_cors_credentials always;
+        add_header Vary "Origin" always;
+        return 429 '{"data":null,"detail":"Too many requests. Please try again shortly.","code":"RATE_LIMIT_EXCEEDED","messagesList":["Too many requests. Please try again shortly."]}';
+    }
+
+    location @blog_api_error_502 {
+        default_type application/json;
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        add_header Cache-Control "private, no-store, no-cache, must-revalidate" always;
+        add_header Pragma "no-cache" always;
+        add_header Access-Control-Allow-Origin $blog_api_cors_origin always;
+        add_header Access-Control-Allow-Credentials $blog_api_cors_credentials always;
+        add_header Vary "Origin" always;
+        return 502 '{"data":null,"detail":"Blog backend is temporarily unavailable.","code":"BAD_GATEWAY","messagesList":["Blog backend is temporarily unavailable."]}';
+    }
+
+    location @blog_api_error_503 {
+        default_type application/json;
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        add_header Cache-Control "private, no-store, no-cache, must-revalidate" always;
+        add_header Pragma "no-cache" always;
+        add_header Access-Control-Allow-Origin $blog_api_cors_origin always;
+        add_header Access-Control-Allow-Credentials $blog_api_cors_credentials always;
+        add_header Vary "Origin" always;
+        return 503 '{"data":null,"detail":"Service temporarily unavailable.","code":"SERVICE_UNAVAILABLE","messagesList":["Service temporarily unavailable."]}';
+    }
+
+    location @blog_api_error_504 {
+        default_type application/json;
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        add_header Cache-Control "private, no-store, no-cache, must-revalidate" always;
+        add_header Pragma "no-cache" always;
+        add_header Access-Control-Allow-Origin $blog_api_cors_origin always;
+        add_header Access-Control-Allow-Credentials $blog_api_cors_credentials always;
+        add_header Vary "Origin" always;
+        return 504 '{"data":null,"detail":"Upstream blog backend timed out.","code":"GATEWAY_TIMEOUT","messagesList":["Upstream blog backend timed out."]}';
+    }
+
     location /api/token/ {
         limit_req zone=auth_admin_limit burst=15 nodelay;
         include /etc/nginx/snippets/security-headers.conf;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Pragma;
         add_header Cache-Control "private, no-store, no-cache, must-revalidate" always;
         add_header Pragma "no-cache" always;
         add_header X-Robots-Tag "noindex, nofollow" always;
 
+        error_page 413 = @blog_api_error_413;
+        error_page 429 = @blog_api_error_429;
+        error_page 502 = @blog_api_error_502;
+        error_page 503 = @blog_api_error_503;
+        error_page 504 = @blog_api_error_504;
+
         proxy_pass http://blog_backend;
+        proxy_intercept_errors off;
+        proxy_pass_request_headers on;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_redirect off;
+
+        proxy_connect_timeout 60s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+    }
+
+    location /api/auth/ {
+        limit_req zone=auth_admin_limit burst=15 nodelay;
+        include /etc/nginx/snippets/security-headers.conf;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Pragma;
+        add_header Cache-Control "private, no-store, no-cache, must-revalidate" always;
+        add_header Pragma "no-cache" always;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+
+        error_page 413 = @blog_api_error_413;
+        error_page 429 = @blog_api_error_429;
+        error_page 502 = @blog_api_error_502;
+        error_page 503 = @blog_api_error_503;
+        error_page 504 = @blog_api_error_504;
+
+        proxy_pass http://blog_backend;
+        proxy_intercept_errors off;
+        proxy_pass_request_headers on;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_redirect off;
+
+        proxy_connect_timeout 60s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+    }
+
+    location /api/ {
+        limit_req zone=api_limit burst=120 nodelay;
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+
+        error_page 413 = @blog_api_error_413;
+        error_page 429 = @blog_api_error_429;
+        error_page 502 = @blog_api_error_502;
+        error_page 503 = @blog_api_error_503;
+        error_page 504 = @blog_api_error_504;
+
+        proxy_pass http://blog_backend;
+        proxy_intercept_errors off;
+        proxy_pass_request_headers on;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Origin $http_origin;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -257,12 +415,16 @@ server {
     # Django / Daphne ASGI application & Channels WebSockets
     location / {
         proxy_pass http://blog_backend;
+        proxy_intercept_errors off;
+        proxy_pass_request_headers on;
         include /etc/nginx/snippets/security-headers.conf;
         add_header X-Robots-Tag "noindex, nofollow" always;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Origin $http_origin;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;

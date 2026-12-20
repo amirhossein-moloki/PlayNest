@@ -2,11 +2,18 @@ import {
   CampaignStatus,
   GamePlayMode,
   GameStationType,
+  GamingCenterFeature,
   GamingCenterVerificationStatus,
   Prisma,
   RatingStatus,
   ReservationStatus,
 } from '@prisma/client';
+import {
+  buildAmenityWhereConditions,
+  buildHasFoodServiceWhereCondition,
+  deriveGamingCenterAmenities,
+  normalizeCenterFeatures,
+} from '../../common/utils/gamingCenterFeatures';
 import { addDays, addHours } from 'date-fns';
 import { fromZonedTime } from 'date-fns-tz';
 import { prisma } from '../../config/prisma';
@@ -105,6 +112,7 @@ interface RawSearchCenter {
   hourlyRate: number;
   vipHourlyRate: number | null;
   hasFoodService: boolean;
+  features?: GamingCenterFeature[];
   games: string[];
   createdAt: Date;
   updatedAt: Date;
@@ -828,20 +836,7 @@ function summarizeCenterDevices(gc: RawSearchCenter): {
 }
 
 function deriveCenterAmenities(gc: RawSearchCenter): PublicAmenityKey[] {
-  const amenities: PublicAmenityKey[] = [];
-  if (gc.hasFoodService) amenities.push('food_service');
-  if (
-    (gc.vipHourlyRate !== null && gc.vipHourlyRate !== undefined) ||
-    (gc.stations || []).some((s) => s.isActive !== false && s.isVip)
-  ) {
-    amenities.push('vip');
-  }
-  if (gc.settings?.allowOnlineBooking === true) amenities.push('online_booking');
-  if (Array.isArray(gc.centerGames) && gc.centerGames.length > 0) amenities.push('online_games');
-  if (Array.isArray(gc.stationExtraControllers) && gc.stationExtraControllers.length > 0) {
-    amenities.push('extra_controllers');
-  }
-  return amenities;
+  return deriveGamingCenterAmenities(gc);
 }
 
 function scoreCenterTextAndLocation(
@@ -1039,10 +1034,8 @@ function buildDbCandidateWhere(
     });
   }
 
-  if (query.hasFoodService === true) {
-    andConditions.push({ hasFoodService: true });
-  } else if (query.hasFoodService === false) {
-    andConditions.push({ hasFoodService: false });
+  if (query.hasFoodService !== undefined) {
+    andConditions.push(buildHasFoodServiceWhereCondition(query.hasFoodService));
   }
 
   if (query.allowOnlineBooking === true) {
@@ -1061,30 +1054,7 @@ function buildDbCandidateWhere(
   }
 
   if (query.amenities && query.amenities.length > 0) {
-    for (const amenity of query.amenities) {
-      switch (amenity) {
-      case 'food_service':
-        andConditions.push({ hasFoodService: true });
-        break;
-      case 'vip':
-        andConditions.push({
-          OR: [
-            { vipHourlyRate: { not: null } },
-            { stations: { some: { isActive: true, isVip: true } } },
-          ],
-        });
-        break;
-      case 'online_booking':
-        andConditions.push({ settings: { allowOnlineBooking: true } });
-        break;
-      case 'online_games':
-        andConditions.push({ centerGames: { some: { playMode: GamePlayMode.ONLINE } } });
-        break;
-      case 'extra_controllers':
-        andConditions.push({ stationExtraControllers: { some: { isActive: true } } });
-        break;
-      }
-    }
+    andConditions.push(...buildAmenityWhereConditions(query.amenities));
   }
 
   if (resolvedGameIds.length > 0) {
@@ -1294,7 +1264,8 @@ export const SearchService = {
         }
 
         const amenities = deriveCenterAmenities(gc);
-        if (activeQuery.hasFoodService !== undefined && gc.hasFoodService !== activeQuery.hasFoodService) {
+        const centerHasFoodService = amenities.includes('food_service');
+        if (activeQuery.hasFoodService !== undefined && centerHasFoodService !== activeQuery.hasFoodService) {
           continue;
         }
         if (activeQuery.isVip !== undefined) {
@@ -1558,6 +1529,7 @@ export const SearchService = {
           deviceCounts,
           pcCount,
           consoleCount,
+          features: normalizeCenterFeatures(gc.features, gc.hasFoodService),
           amenities,
           games: Array.isArray(gc.games) ? gc.games : [],
           pricing: {

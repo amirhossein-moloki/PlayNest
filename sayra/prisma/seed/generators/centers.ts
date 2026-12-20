@@ -1,5 +1,6 @@
-import { PrismaClient, CommissionType, RobotsIndex, RobotsFollow, LinkType } from '@prisma/client';
+import { PrismaClient, CommissionType, GamingCenterFeature, RobotsIndex, RobotsFollow, LinkType } from '@prisma/client';
 import { SEED_CONFIG } from '../config';
+import { resolveCreateFeaturesAndFoodService } from '../../../src/common/utils/gamingCenterFeatures';
 
 export interface SeedCenterDefinition {
   sourceRecordId: string;
@@ -19,6 +20,7 @@ export interface SeedCenterDefinition {
   hourlyRate: number;
   vipHourlyRate: number;
   hasFoodService: boolean;
+  features?: GamingCenterFeature[];
   games: string[];
   archetype: keyof typeof SEED_CONFIG.archetypes;
 }
@@ -42,6 +44,12 @@ export const RAW_10_CENTERS: SeedCenterDefinition[] = [
     hourlyRate: 85000,
     vipHourlyRate: 130000,
     hasFoodService: true,
+    features: [
+      GamingCenterFeature.FOOD_SERVICE,
+      GamingCenterFeature.CAFE,
+      GamingCenterFeature.PARKING,
+      GamingCenterFeature.MAFIA,
+    ],
     games: ['Counter-Strike 2', 'FC 25', 'Mortal Kombat 1', 'Valorant'],
     archetype: 'FLAGSHIP',
   },
@@ -240,6 +248,10 @@ export async function seedGamingCenters(prisma: PrismaClient) {
   const createdCenters: { id: string; definition: SeedCenterDefinition }[] = [];
 
   for (const def of RAW_10_CENTERS) {
+    const resolvedFeatures = resolveCreateFeaturesAndFoodService({
+      features: def.features,
+      hasFoodService: def.hasFoodService,
+    });
     const center = await prisma.gamingCenter.create({
       data: {
         name: def.name,
@@ -252,7 +264,8 @@ export async function seedGamingCenters(prisma: PrismaClient) {
         vipHourlyRate: def.vipHourlyRate,
         pcCount: def.archetype === 'VIP_LOUNGE' ? 3 : 10,
         consoleCount: def.archetype === 'VIP_LOUNGE' ? 5 : 4,
-        hasFoodService: def.hasFoodService,
+        hasFoodService: resolvedFeatures.hasFoodService,
+        features: resolvedFeatures.features,
         games: def.games,
         settings: {
           create: {

@@ -79,6 +79,7 @@ export const commissionsStation = {
       maxPercentBps,
       applyToOnlineOnly: input.applyToOnlineOnly ?? true,
       minimumFeeAmount: input.minimumFeeAmount,
+      maximumFeeAmount: input.maximumFeeAmount,
       isActive: input.isActive ?? true,
       gamingCenter: { connect: { id: gamingCenterId } },
     };
@@ -432,6 +433,7 @@ export const commissionsStation = {
                   appliedCommissionPercentBps: policy.percentBps,
                   appliedCommissionFixedAmount: policy.fixedAmount,
                   appliedCommissionMinimumFeeAmount: policy.minimumFeeAmount,
+                  appliedCommissionMaximumFeeAmount: policy.maximumFeeAmount,
                   commissionSnapshotAt: now,
                 }
               : {}),

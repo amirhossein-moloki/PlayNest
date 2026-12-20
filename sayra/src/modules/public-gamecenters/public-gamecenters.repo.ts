@@ -2,11 +2,17 @@ import {
   CampaignStatus,
   GamePlayMode,
   GameStationType,
+  GamingCenterFeature,
   GamingCenterVerificationStatus,
   Prisma,
   RatingStatus,
   ReservationStatus,
 } from '@prisma/client';
+import {
+  buildAmenityWhereConditions,
+  deriveGamingCenterAmenities,
+  normalizeCenterFeatures,
+} from '../../common/utils/gamingCenterFeatures';
 import { prisma } from '../../config/prisma';
 import { env } from '../../config/env';
 import { toPublicStationType } from '../../common/utils/station-type';
@@ -66,6 +72,7 @@ interface RawCenterRecord {
   hourlyRate: number;
   vipHourlyRate: number | null;
   hasFoodService: boolean;
+  features?: GamingCenterFeature[];
   games: string[];
   createdAt: Date;
   updatedAt: Date;
@@ -161,6 +168,7 @@ function buildFilterConditions(params: {
   neighborhood?: string;
   district?: string;
   deviceType?: string;
+  features?: GamingCenterFeature[];
   amenities?: PublicAmenityKey[];
   search?: string;
   lat?: number;
@@ -271,31 +279,12 @@ function buildFilterConditions(params: {
     }
   }
 
+  if (Array.isArray(params.features) && params.features.length > 0) {
+    andConditions.push({ features: { hasEvery: params.features } });
+  }
+
   if (Array.isArray(params.amenities) && params.amenities.length > 0) {
-    for (const amenity of params.amenities) {
-      switch (amenity) {
-        case 'food_service':
-          andConditions.push({ hasFoodService: true });
-          break;
-        case 'vip':
-          andConditions.push({
-            OR: [
-              { vipHourlyRate: { not: null } },
-              { stations: { some: { isActive: true, isVip: true } } },
-            ],
-          });
-          break;
-        case 'online_booking':
-          andConditions.push({ settings: { allowOnlineBooking: true } });
-          break;
-        case 'online_games':
-          andConditions.push({ centerGames: { some: { playMode: 'ONLINE' } } });
-          break;
-        case 'extra_controllers':
-          andConditions.push({ stationExtraControllers: { some: { isActive: true } } });
-          break;
-      }
-    }
+    andConditions.push(...buildAmenityWhereConditions(params.amenities));
   }
 
   if (andConditions.length === 0) {
@@ -498,28 +487,7 @@ async function aggregateValidRatings(
 }
 
 function deriveAmenities(gc: RawCenterRecord): PublicAmenityKey[] {
-  const amenities: PublicAmenityKey[] = [];
-  if (gc.hasFoodService) {
-    amenities.push('food_service');
-  }
-  if (gc.vipHourlyRate !== null && gc.vipHourlyRate !== undefined) {
-    amenities.push('vip');
-  } else if (gc.stations.some((s) => s.isActive !== false && s.isVip)) {
-    amenities.push('vip');
-  }
-  if (gc.settings?.allowOnlineBooking === true) {
-    amenities.push('online_booking');
-  }
-  if (
-    Array.isArray(gc.centerGames) &&
-    gc.centerGames.some((cg) => cg.playMode === undefined || cg.playMode === GamePlayMode.ONLINE)
-  ) {
-    amenities.push('online_games');
-  }
-  if (Array.isArray(gc.stationExtraControllers) && gc.stationExtraControllers.length > 0) {
-    amenities.push('extra_controllers');
-  }
-  return amenities;
+  return deriveGamingCenterAmenities(gc);
 }
 
 function summarizeDevices(gc: RawCenterRecord): {
@@ -704,6 +672,7 @@ function toPublicGameCenterDto(
     deviceCounts,
     pcCount,
     consoleCount,
+    features: normalizeCenterFeatures(gc.features, gc.hasFoodService),
     amenities: deriveAmenities(gc),
     games: Array.isArray(gc.games) ? gc.games : [],
     pricing: {
@@ -912,6 +881,7 @@ export const PublicGameCentersRepo = {
       neighborhood: query.neighborhood,
       district: query.district,
       deviceType: query.deviceType,
+      features: query.features,
       amenities: query.amenities,
       search: query.search,
       lat: query.lat,
@@ -1105,6 +1075,7 @@ export const PublicGameCentersRepo = {
       neighborhood: query.neighborhood,
       district: query.district,
       deviceType: query.deviceType,
+      features: query.features,
       amenities: query.amenities,
       resolvedGameIds: resolvedGames.map((g) => g.game.id),
     });

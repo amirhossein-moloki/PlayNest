@@ -267,6 +267,150 @@ export const gamingCenterWalletStation = {
   },
 
   /**
+   * Idempotently credit net Mafia booking settlement to a gaming center wallet
+   * after commission deduction.
+   */
+  async creditMafiaBookingSettlement(
+    input: {
+      gamingCenterId: string;
+      mafiaBookingId: string;
+      grossAmount: number;
+      commissionAmount: number;
+      netAmount: number;
+      currency?: string;
+      note?: string;
+      metadata?: Prisma.InputJsonValue;
+    },
+    tx: Prisma.TransactionClient
+  ) {
+    if (
+      !tx?.gamingCenterWalletTransaction?.findUnique ||
+      !tx?.gamingCenterWalletTransaction?.create
+    ) {
+      return null;
+    }
+
+    const idempotencyKey = `mafia_settlement:${input.mafiaBookingId}`;
+    await GamingCenterWalletRepo.findGamingCenterForUpdate(input.gamingCenterId, tx);
+
+    const existing = await GamingCenterWalletRepo.findTransactionByIdempotencyKey(
+      idempotencyKey,
+      tx
+    );
+    if (existing) {
+      return { credited: false, transaction: existing };
+    }
+
+    const grossAmount = Math.max(0, Math.round(input.grossAmount));
+    const commissionAmount = Math.max(0, Math.round(input.commissionAmount));
+    const netAmount = Math.max(0, Math.round(input.netAmount));
+    const currency = input.currency || 'IRR';
+
+    if (netAmount > 0 && typeof tx.gamingCenter?.update === 'function') {
+      await GamingCenterWalletRepo.updateGamingCenterWallet(
+        input.gamingCenterId,
+        {
+          walletBalance: { increment: netAmount },
+        },
+        tx
+      );
+    }
+
+    const transaction = await GamingCenterWalletRepo.createWalletTransaction(
+      {
+        gamingCenterId: input.gamingCenterId,
+        grossAmount,
+        commissionAmount,
+        amount: netAmount,
+        walletDelta: netAmount,
+        reservedDelta: 0,
+        currency,
+        type: GamingCenterWalletTransactionType.RESERVATION_SETTLEMENT,
+        idempotencyKey,
+        note: input.note || `تسویه رزرو مافیا ${input.mafiaBookingId} پس از کسر کمیسیون`,
+        metadata: input.metadata ?? { mafiaBookingId: input.mafiaBookingId },
+      },
+      tx
+    );
+
+    return { credited: true, transaction };
+  },
+
+  /**
+   * Idempotently reverse a previously settled Mafia booking credit on refund/cancellation.
+   */
+  async reverseMafiaBookingSettlement(
+    mafiaBookingId: string,
+    reason: string | undefined,
+    tx: Prisma.TransactionClient
+  ) {
+    if (
+      !tx?.gamingCenterWalletTransaction?.findUnique ||
+      !tx?.gamingCenterWalletTransaction?.create
+    ) {
+      return null;
+    }
+
+    const settlementKey = `mafia_settlement:${mafiaBookingId}`;
+    const reversalKey = `mafia_settlement_reversal:${mafiaBookingId}`;
+
+    const settlementTx = await GamingCenterWalletRepo.findTransactionByIdempotencyKey(
+      settlementKey,
+      tx
+    );
+    if (!settlementTx || settlementTx.amount <= 0) {
+      return null;
+    }
+
+    const existingReversal = await GamingCenterWalletRepo.findTransactionByIdempotencyKey(
+      reversalKey,
+      tx
+    );
+    if (existingReversal) {
+      return existingReversal;
+    }
+
+    const lockedCenter = await GamingCenterWalletRepo.findGamingCenterForUpdate(
+      settlementTx.gamingCenterId,
+      tx
+    );
+    const availableBalance = Math.max(0, lockedCenter?.walletBalance ?? 0);
+    const deductible = Math.min(settlementTx.amount, availableBalance);
+
+    if (deductible > 0 && typeof tx.gamingCenter?.update === 'function') {
+      await GamingCenterWalletRepo.updateGamingCenterWallet(
+        settlementTx.gamingCenterId,
+        {
+          walletBalance: { decrement: deductible },
+        },
+        tx
+      );
+    }
+
+    return GamingCenterWalletRepo.createWalletTransaction(
+      {
+        gamingCenterId: settlementTx.gamingCenterId,
+        grossAmount: -settlementTx.grossAmount,
+        commissionAmount: -settlementTx.commissionAmount,
+        amount: -deductible,
+        walletDelta: -deductible,
+        reservedDelta: 0,
+        currency: settlementTx.currency || 'IRR',
+        type: GamingCenterWalletTransactionType.SETTLEMENT_REVERSAL,
+        idempotencyKey: reversalKey,
+        note: reason || `برگشت تسویه رزرو مافیا ${mafiaBookingId}`,
+        metadata: {
+          mafiaBookingId,
+          requestedReversal: settlementTx.amount,
+          deductedAmount: deductible,
+          shortfallAmount: Math.max(0, settlementTx.amount - deductible),
+        },
+      },
+      tx
+    );
+  },
+
+  /**
    * Get final withdrawable net wallet overview for a gaming center.
    */
   async getWalletOverview(gamingCenterId: string) {

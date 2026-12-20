@@ -29,6 +29,20 @@ router.patch(
   requireRole([UserRole.MANAGER, UserRole.ADMIN]),
   asyncHandler(gamingCenterController.updateGamingCenter),
 );
+router.patch(
+  '/:id/features',
+  authMiddleware,
+  tenantGuard,
+  requireRole([UserRole.MANAGER, UserRole.ADMIN]),
+  asyncHandler(gamingCenterController.updateGamingCenterFeatures),
+);
+router.put(
+  '/:id/features',
+  authMiddleware,
+  tenantGuard,
+  requireRole([UserRole.MANAGER, UserRole.ADMIN]),
+  asyncHandler(gamingCenterController.updateGamingCenterFeatures),
+);
 router.delete(
   '/:id',
   authMiddleware,

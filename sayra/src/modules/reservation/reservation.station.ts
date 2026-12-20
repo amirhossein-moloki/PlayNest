@@ -417,6 +417,7 @@ export const reservationStation = {
               appliedCommissionPercentBps: policySnapshot.percentBps,
               appliedCommissionFixedAmount: policySnapshot.fixedAmount,
               appliedCommissionMinimumFeeAmount: policySnapshot.minimumFeeAmount,
+              appliedCommissionMaximumFeeAmount: policySnapshot.maximumFeeAmount,
               commissionSnapshotAt: new Date(),
             }
           : {}),
@@ -772,6 +773,7 @@ export const reservationStation = {
                 appliedCommissionPercentBps: policySnapshot.percentBps,
                 appliedCommissionFixedAmount: policySnapshot.fixedAmount,
                 appliedCommissionMinimumFeeAmount: policySnapshot.minimumFeeAmount,
+              appliedCommissionMaximumFeeAmount: policySnapshot.maximumFeeAmount,
                 commissionSnapshotAt: new Date(),
               }
             : {}),

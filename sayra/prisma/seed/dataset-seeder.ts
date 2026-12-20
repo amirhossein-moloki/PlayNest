@@ -1,5 +1,6 @@
 import {
   PrismaClient,
+  GamingCenterFeature,
   UserRole,
   ShiftRole,
   GameStationType,
@@ -22,6 +23,7 @@ import {
 } from '@prisma/client';
 import * as argon2 from 'argon2';
 import * as fs from 'fs';
+import { resolveCreateFeaturesAndFoodService } from '../../src/common/utils/gamingCenterFeatures';
 
 export interface SeedReportMetrics {
   newCentersCreated: number;
@@ -119,6 +121,10 @@ export async function seedFromDataset(
         });
 
         if (!existing) {
+          const resolvedFeatures = resolveCreateFeaturesAndFoodService({
+            features: Array.isArray(c.features) ? (c.features as GamingCenterFeature[]) : undefined,
+            hasFoodService: Boolean(c.hasFoodService),
+          });
           const created = await prisma.gamingCenter.create({
             data: {
               name: c.name,
@@ -131,7 +137,8 @@ export async function seedFromDataset(
               vipHourlyRate: typeof c.vipHourlyRate === 'number' ? c.vipHourlyRate : null,
               pcCount: typeof c.pcCount === 'number' ? c.pcCount : 10,
               consoleCount: typeof c.consoleCount === 'number' ? c.consoleCount : 4,
-              hasFoodService: Boolean(c.hasFoodService),
+              hasFoodService: resolvedFeatures.hasFoodService,
+              features: resolvedFeatures.features,
               games: Array.isArray(c.games) ? c.games : [],
             },
           });

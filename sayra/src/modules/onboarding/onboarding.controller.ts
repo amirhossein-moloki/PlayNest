@@ -6,6 +6,7 @@ import {
   updateLocationSchema,
   updateWorkingHoursSchema,
   updateMediaSchema,
+  updateFeaturesSchema,
   completeOnboardingSchema,
 } from './onboarding.validators';
 
@@ -25,11 +26,7 @@ const extractOnboardingToken = (req: Request): string | undefined => {
 export const OnboardingController = {
   async startOnboarding(req: Request, res: Response, next: NextFunction) {
     try {
-      const validated = startOnboardingSchema.parse(req.body) as {
-        gameCenterName: string;
-        managerFullName: string;
-        managerPhone: string;
-      };
+      const validated = startOnboardingSchema.parse(req.body);
       const result = await OnboardingStation.startOnboarding(validated, {
         ip: req.ip,
         userAgent: req.get('user-agent'),
@@ -90,6 +87,17 @@ export const OnboardingController = {
       const { id } = req.params;
       const validated = updateMediaSchema.parse(req.body);
       const result = await OnboardingStation.updateMedia(id, validated, extractOnboardingToken(req));
+      return res.ok(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateFeatures(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { id } = req.params;
+      const validated = updateFeaturesSchema.parse(req.body);
+      const result = await OnboardingStation.updateFeatures(id, validated, extractOnboardingToken(req));
       return res.ok(result);
     } catch (err) {
       next(err);

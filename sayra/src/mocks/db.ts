@@ -14,6 +14,7 @@ export const TABRIZ_CENTERS = [
     hourlyRate: 60000,
     vipHourlyRate: 90000,
     hasFoodService: true,
+    features: ['FOOD_SERVICE', 'CAFE', 'PARKING'],
     games: ['CS2', 'Valorant', 'Dota2', 'FIFA 24', 'PUBG', 'Fortnite']
   },
   {
@@ -28,6 +29,7 @@ export const TABRIZ_CENTERS = [
     hourlyRate: 65000,
     vipHourlyRate: 95000,
     hasFoodService: false,
+    features: ['MAFIA', 'WOMEN_ALLOWED', 'CAFE'],
     games: ['CS2', 'Valorant', 'Warzone', 'Tekken 8', 'FIFA 24']
   },
   {
@@ -42,6 +44,7 @@ export const TABRIZ_CENTERS = [
     hourlyRate: 55000,
     vipHourlyRate: 85000,
     hasFoodService: false,
+    features: ['PARKING', 'BILLIARD', 'FOOSBALL'],
     games: ['LoL', 'CS2', 'Valorant', 'PUBG', 'Apex Legends']
   },
   {
@@ -56,6 +59,7 @@ export const TABRIZ_CENTERS = [
     hourlyRate: 70000,
     vipHourlyRate: 100000,
     hasFoodService: false,
+    features: ['STREAMING_ROOM', 'WOMEN_ALLOWED'],
     games: ['FIFA 24', 'eFootball', 'Tekken 8', 'MK1']
   },
   {
@@ -70,6 +74,7 @@ export const TABRIZ_CENTERS = [
     hourlyRate: 50000,
     vipHourlyRate: 80000,
     hasFoodService: false,
+    features: [],
     games: ['CS2', 'Valorant', 'PUBG', 'GTA V']
   }
 ];

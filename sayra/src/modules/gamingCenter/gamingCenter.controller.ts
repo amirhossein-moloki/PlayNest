@@ -11,6 +11,7 @@ import {
 import {
   createGamingCenterSchema,
   updateGamingCenterSchema,
+  updateGamingCenterFeaturesSchema,
   listGamingCentersSchema,
   getGamingCenterDetailsSchema,
   mapGamingCentersQuerySchema,
@@ -111,6 +112,23 @@ export const gamingCenterController = {
       const { id } = req.params;
       const validatedData = updateGamingCenterSchema.parse(req.body);
       const updatedGamingCenter = await gamingCenterStation.updateGamingCenter(
+        id,
+        validatedData,
+        req.actor!,
+        { ip: req.ip, userAgent: req.headers['user-agent'] }
+      );
+      void invalidateAllPublicDiscoveryCaches();
+      res.ok(updatedGamingCenter);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async updateGamingCenterFeatures(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { id } = req.params;
+      const validatedData = updateGamingCenterFeaturesSchema.parse(req.body);
+      const updatedGamingCenter = await gamingCenterStation.updateGamingCenterFeatures(
         id,
         validatedData,
         req.actor!,

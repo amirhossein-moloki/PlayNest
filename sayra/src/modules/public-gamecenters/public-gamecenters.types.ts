@@ -1,9 +1,7 @@
-export type PublicAmenityKey =
-  | 'food_service'
-  | 'vip'
-  | 'online_booking'
-  | 'online_games'
-  | 'extra_controllers';
+import { GamingCenterFeature } from '@prisma/client';
+import { PublicAmenityKey } from '../../common/utils/gamingCenterFeatures';
+
+export type { PublicAmenityKey };
 
 export type PublicGameCenterStatusFilter = 'active' | 'open_now';
 
@@ -96,6 +94,7 @@ export interface PublicGameCenterDto {
   deviceCounts: PublicGameCenterDeviceCountsDto;
   pcCount: number;
   consoleCount: number;
+  features: GamingCenterFeature[];
   amenities: PublicAmenityKey[];
   games: string[];
   pricing: PublicGameCenterPricingDto;

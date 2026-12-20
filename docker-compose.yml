@@ -356,8 +356,8 @@ services:
       - DEBUG=${BLOG_DEBUG:-False}
       - DOMAIN=${BLOG_DOMAIN:-blog.sayra-booking.ir}
       - ALLOWED_HOSTS=${BLOG_ALLOWED_HOSTS:-blog.sayra-booking.ir,sayra-booking.ir,api.sayra-booking.ir},blog-web
-      - CSRF_TRUSTED_ORIGINS=${BLOG_CSRF_TRUSTED_ORIGINS:-https://blog.sayra-booking.ir,https://sayra-booking.ir}
-      - CORS_ALLOWED_ORIGINS=${BLOG_CORS_ALLOWED_ORIGINS:-https://blog.sayra-booking.ir,https://sayra-booking.ir}
+      - CSRF_TRUSTED_ORIGINS=${BLOG_CSRF_TRUSTED_ORIGINS:-https://blog.sayra-booking.ir,https://sayra-booking.ir,https://www.sayra-booking.ir,https://admin.sayra-booking.ir}
+      - CORS_ALLOWED_ORIGINS=${BLOG_CORS_ALLOWED_ORIGINS:-https://blog.sayra-booking.ir,https://sayra-booking.ir,https://www.sayra-booking.ir,https://admin.sayra-booking.ir}
       - CORS_ALLOW_ALL_ORIGINS=${BLOG_CORS_ALLOW_ALL_ORIGINS:-False}
       - CORS_ALLOW_CREDENTIALS=${BLOG_CORS_ALLOW_CREDENTIALS:-True}
       - RUN_MIGRATIONS=${BLOG_RUN_MIGRATIONS:-false}

@@ -1,7 +1,8 @@
-import { CommissionStatus, CommissionType, Prisma } from '@prisma/client';
+import { CommissionStatus, Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { isPlatformFundedDiscountSource } from '../discounts/discounts.station';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
+import { computeCommissionAmount } from '../commissions/commission-calculator';
 
 export const AnalyticsRepo = {
   async getVisitorEventStats(gamingCenterId: string | null, dayStart: Date, dayEnd: Date) {
@@ -1016,24 +1017,17 @@ export const AnalyticsRepo = {
         continue;
       }
 
-      let expectedCommission = 0;
-      if (!earning.targetReached) {
-        if (earning.type === CommissionType.PERCENT) {
-          const effectivePercentBps = earning.percentBps ?? commissionPolicy?.percentBps;
-          if (effectivePercentBps) {
-            expectedCommission = Math.round((earning.baseAmount * effectivePercentBps) / 10000);
-          }
-        } else if (earning.type === CommissionType.FIXED) {
-          const effectiveFixedAmount = earning.fixedAmount ?? commissionPolicy?.fixedAmount;
-          if (effectiveFixedAmount) {
-            expectedCommission = effectiveFixedAmount;
-          }
-        }
-
-        if (commissionPolicy?.minimumFeeAmount && expectedCommission < commissionPolicy.minimumFeeAmount) {
-          expectedCommission = commissionPolicy.minimumFeeAmount;
-        }
-      }
+      const expectedCommission = computeCommissionAmount(
+        earning.baseAmount,
+        {
+          type: earning.type,
+          percentBps: earning.percentBps ?? commissionPolicy?.percentBps ?? null,
+          fixedAmount: earning.fixedAmount ?? commissionPolicy?.fixedAmount ?? null,
+          minimumFeeAmount: commissionPolicy?.minimumFeeAmount ?? null,
+          maximumFeeAmount: commissionPolicy?.maximumFeeAmount ?? null,
+        },
+        Boolean(earning.targetReached)
+      );
 
       if (Math.abs(earning.commissionAmount - expectedCommission) > 1) {
         findings.push({

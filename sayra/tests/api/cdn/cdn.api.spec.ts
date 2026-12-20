@@ -294,6 +294,14 @@ describe('Dual-CDN API, Static Caching, Auth Cache Safety & Nginx Config Verific
 
       // Ensure envsubst filter includes new CDN variables without touching Nginx runtime vars
       expect(nginxDockerfile).toContain('CDN_IR_DOMAIN|CDN_GLOBAL_DOMAIN|CDN_CORS_ALLOWED_ORIGIN|CDN_ORIGIN_VERIFY_SECRET');
+
+      // Blog API reverse proxy must pass Authorization, avoid intercepting JSON errors,
+      // exempt OPTIONS preflights from auth_admin_limit, and emit CORS+JSON on 429/502
+      expect(nginxTemplate).toContain('proxy_intercept_errors off;');
+      expect(nginxTemplate).toContain('proxy_set_header Authorization $http_authorization;');
+      expect(nginxTemplate).toContain('@blog_api_error_429');
+      expect(nginxTemplate).toContain('@blog_api_error_502');
+      expect(nginxTemplate).toContain('$auth_limit_key');
     });
   });
 });

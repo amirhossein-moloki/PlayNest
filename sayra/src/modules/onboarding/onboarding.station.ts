@@ -1,7 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import crypto from 'crypto';
 import httpStatus from 'http-status';
-import { OnboardingStep, OtpPurpose, SessionActorType, UserRole, NotificationType } from '@prisma/client';
+import { GamingCenterFeature, OnboardingStep, OtpPurpose, SessionActorType, UserRole, NotificationType } from '@prisma/client';
+import {
+  resolveCreateFeaturesAndFoodService,
+  resolveUpdateFeaturesAndFoodService,
+} from '../../common/utils/gamingCenterFeatures';
 import { OnboardingRepo } from './onboarding.repo';
 import { OtpService } from '../auth/otp.service';
 import { generateAccessToken } from '../auth/auth.tokens';
@@ -100,15 +104,22 @@ export const OnboardingStation = {
       gameCenterName: string;
       managerFullName: string;
       managerPhone: string;
+      features?: GamingCenterFeature[];
+      hasFoodService?: boolean;
     },
     metadata?: { ip?: string; userAgent?: string }
   ) {
     const normalizedPhone = normalizePhone(data.managerPhone);
+    const { features } = resolveCreateFeaturesAndFoodService({
+      features: data.features,
+      hasFoodService: data.hasFoodService,
+    });
 
     const draft = await OnboardingRepo.createDraft({
       gameCenterName: data.gameCenterName,
       managerFullName: data.managerFullName,
       managerPhone: normalizedPhone,
+      features,
       step: OnboardingStep.OTP_PENDING,
     });
 
@@ -272,6 +283,32 @@ export const OnboardingStation = {
   },
 
   /**
+   * Step 4b: Update Features (amenities).
+   * Preserves existing step while updating features draft.
+   */
+  async updateFeatures(
+    onboardingId: string,
+    data: {
+      features?: GamingCenterFeature[];
+      hasFoodService?: boolean;
+    },
+    onboardingToken?: string
+  ) {
+    const draft = await requireVerifiedDraft(onboardingId, onboardingToken);
+    const resolved = resolveUpdateFeaturesAndFoodService(data, draft.features ?? []);
+
+    const updated = await OnboardingRepo.updateDraft(onboardingId, {
+      ...(resolved.features !== undefined ? { features: resolved.features } : {}),
+    });
+
+    return {
+      onboardingId: updated.id,
+      step: updated.step,
+      features: updated.features,
+    };
+  },
+
+  /**
    * Step 5: Get Preview.
    * Summarizes all entered data and current step.
    */
@@ -283,6 +320,7 @@ export const OnboardingStation = {
       step: draft.step,
       game_center: {
         name: draft.gameCenterName,
+        features: draft.features ?? [],
       },
       manager: {
         id: draft.managerId,
@@ -347,6 +385,9 @@ export const OnboardingStation = {
         }
 
         const slug = await generateUniqueGamingCenterSlug(draft.gameCenterName, tx);
+        const { features, hasFoodService } = resolveCreateFeaturesAndFoodService({
+          features: draft.features ?? [],
+        });
 
         // 2. Create GamingCenter
         const createdCenter = await tx.gamingCenter.create({
@@ -358,6 +399,8 @@ export const OnboardingStation = {
             closingTime: draft.closingTime || '23:00',
             closedDays: draft.closedDays || [],
             timezone: draft.timezone || 'Asia/Tehran',
+            features,
+            hasFoodService,
           },
         });
 

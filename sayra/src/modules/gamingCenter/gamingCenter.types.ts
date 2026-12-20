@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import { Address } from '@prisma/client';
+import { Address, GamingCenterFeature } from '@prisma/client';
 import { createGamingCenterSchema, updateGamingCenterSchema } from './gamingCenter.validation';
 import { ActiveClosureSummary } from '../closures/closures.validators';
+import { PublicAmenityKey } from '../../common/utils/gamingCenterFeatures';
 
 export type CreateGamingCenterInput = z.infer<typeof createGamingCenterSchema>;
 export type UpdateGamingCenterInput = z.infer<typeof updateGamingCenterSchema>;
@@ -58,6 +59,9 @@ export interface GamingCenterListItem {
   isBookingTemporarilyClosed?: boolean;
   bookingClosedUntil?: string | null;
   activeClosure?: ActiveClosureSummary | null;
+  hasFoodService?: boolean;
+  features?: GamingCenterFeature[];
+  amenities?: PublicAmenityKey[];
   deviceCounts?: DeviceTypeCounts;
   owner?: {
     id: string;

@@ -3,8 +3,12 @@ import httpStatus from 'http-status';
 import { prisma } from '../../config/prisma';
 import { gamingCenterRepository } from './gamingCenter.repository';
 import { CreateGamingCenterInput, UpdateGamingCenterInput } from './gamingCenter.types';
-import { ListGamingCentersQuery, GetGamingCenterDetailsQuery } from './gamingCenter.validation';
-import { SessionActorType, UserRole, NotificationType } from '@prisma/client';
+import { ListGamingCentersQuery, GetGamingCenterDetailsQuery, UpdateGamingCenterFeaturesInput } from './gamingCenter.validation';
+import { GamingCenterFeature, SessionActorType, UserRole, NotificationType } from '@prisma/client';
+import {
+  normalizeCenterFeatures,
+  resolveUpdateFeaturesAndFoodService,
+} from '../../common/utils/gamingCenterFeatures';
 import { auditService } from '../audit/audit.station';
 import { invalidateActorCache } from '../../common/middleware/auth';
 import { NotificationStation } from '../notifications/notifications.station';
@@ -287,6 +291,61 @@ export const gamingCenterStation = {
     );
 
     return updatedGamingCenter;
+  },
+
+  async updateGamingCenterFeatures(
+    id: string,
+    input: UpdateGamingCenterFeaturesInput,
+    actor: { id: string; actorType: SessionActorType },
+    context?: { ip?: string; userAgent?: string }
+  ) {
+    const existing = await gamingCenterRepository.findById(id, undefined, {
+      includeUnverified: true,
+    });
+    if (!existing) {
+      throw new AppError('GamingCenter not found', httpStatus.NOT_FOUND);
+    }
+
+    const existingRecord = existing as {
+      features?: readonly GamingCenterFeature[] | null;
+      hasFoodService?: boolean | null;
+    };
+    const currentFeatures = normalizeCenterFeatures(
+      existingRecord.features,
+      existingRecord.hasFoodService
+    );
+
+    let nextFeatures: GamingCenterFeature[];
+    if (
+      input.features === undefined &&
+      input.enable === undefined &&
+      input.disable === undefined &&
+      input.hasFoodService !== undefined
+    ) {
+      const resolved = resolveUpdateFeaturesAndFoodService(
+        { hasFoodService: input.hasFoodService },
+        currentFeatures
+      );
+      nextFeatures = resolved.features ?? currentFeatures;
+    } else {
+      const featureSet = new Set<GamingCenterFeature>(
+        input.features !== undefined ? input.features : currentFeatures
+      );
+      for (const f of input.enable ?? []) {
+        featureSet.add(f);
+      }
+      for (const f of input.disable ?? []) {
+        featureSet.delete(f);
+      }
+      nextFeatures = Array.from(featureSet);
+    }
+
+    return gamingCenterStation.updateGamingCenter(
+      id,
+      { features: nextFeatures },
+      actor,
+      context
+    );
   },
 
   async deleteGamingCenter(

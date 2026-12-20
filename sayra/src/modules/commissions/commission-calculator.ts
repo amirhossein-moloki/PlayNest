@@ -24,6 +24,7 @@ export interface EffectiveCommissionPolicy {
   maxPercentBps: number;
   applyToOnlineOnly: boolean;
   minimumFeeAmount: number | null;
+  maximumFeeAmount: number | null;
   version?: number;
   policySource?: 'RESERVATION_SNAPSHOT' | 'GAMING_CENTER_POLICY' | 'PLATFORM_DEFAULT';
   isActive: boolean;
@@ -38,6 +39,7 @@ export interface ReservationPolicySnapshotLike {
   appliedCommissionPercentBps?: number | null;
   appliedCommissionFixedAmount?: number | null;
   appliedCommissionMinimumFeeAmount?: number | null;
+  appliedCommissionMaximumFeeAmount?: number | null;
 }
 
 export async function resolveEffectiveCommissionPolicy(
@@ -77,6 +79,7 @@ export async function resolveEffectiveCommissionPolicy(
     maxPercentBps: 10000,
     applyToOnlineOnly: true,
     minimumFeeAmount: null,
+    maximumFeeAmount: null,
     version: 1,
     policySource: 'PLATFORM_DEFAULT',
     isActive: true,
@@ -106,6 +109,7 @@ export async function resolveReservationCommissionPolicy(
       maxPercentBps: current?.maxPercentBps ?? 10000,
       applyToOnlineOnly: current?.applyToOnlineOnly ?? true,
       minimumFeeAmount: reservation.appliedCommissionMinimumFeeAmount ?? null,
+      maximumFeeAmount: reservation.appliedCommissionMaximumFeeAmount ?? null,
       version: reservation.appliedCommissionPolicyVersion ?? 1,
       policySource: 'RESERVATION_SNAPSHOT',
       isActive: true,
@@ -173,22 +177,41 @@ export async function evaluateMonthlyTarget(
 
 export function computeCommissionAmount(
   basePrice: number,
-  policy: Pick<EffectiveCommissionPolicy, 'type' | 'percentBps' | 'fixedAmount' | 'minimumFeeAmount'>,
+  policy: Pick<
+    EffectiveCommissionPolicy,
+    'type' | 'percentBps' | 'fixedAmount' | 'minimumFeeAmount' | 'maximumFeeAmount'
+  >,
   targetReached: boolean
 ): number {
-  if (targetReached) {
+  if (targetReached || basePrice <= 0) {
     return 0;
   }
 
   let commissionAmount = 0;
-  if (policy.type === CommissionType.PERCENT && policy.percentBps) {
+  if (policy.type === CommissionType.PERCENT) {
+    if (!policy.percentBps || policy.percentBps <= 0) {
+      return 0;
+    }
     commissionAmount = Math.round((basePrice * policy.percentBps) / 10000);
-  } else if (policy.type === CommissionType.FIXED && policy.fixedAmount) {
+  } else if (policy.type === CommissionType.FIXED) {
+    if (!policy.fixedAmount || policy.fixedAmount <= 0) {
+      return 0;
+    }
     commissionAmount = policy.fixedAmount;
+  } else {
+    return 0;
   }
 
   if (policy.minimumFeeAmount && commissionAmount < policy.minimumFeeAmount) {
     commissionAmount = policy.minimumFeeAmount;
+  }
+
+  if (
+    policy.maximumFeeAmount !== null &&
+    policy.maximumFeeAmount !== undefined &&
+    commissionAmount > policy.maximumFeeAmount
+  ) {
+    commissionAmount = policy.maximumFeeAmount;
   }
 
   return commissionAmount;

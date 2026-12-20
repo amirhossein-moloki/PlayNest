@@ -1,18 +1,15 @@
-import { GamePlayMode, GameStationType } from '@prisma/client';
+import { GamePlayMode, GameStationType, GamingCenterFeature } from '@prisma/client';
 import { z } from 'zod';
 import { formatInTimeZone } from 'date-fns-tz';
 import { parseOptionalBoolean } from '../../common/validators/query.validators';
 import { isValidCoordinatePair, parseSearchDeviceAlias } from '../../common/utils/searchText';
 import { GAME_CATALOG_CATEGORIES } from '../catalog/catalog.validator';
-import { PublicAmenityKey } from '../public-gamecenters/public-gamecenters.types';
-
-const ALLOWED_AMENITIES = [
-  'food_service',
-  'vip',
-  'online_booking',
-  'online_games',
-  'extra_controllers',
-] as const;
+import {
+  ALLOWED_PUBLIC_AMENITIES,
+  FEATURE_TO_AMENITY,
+  parseFeatureQueryTokens,
+  PublicAmenityKey,
+} from '../../common/utils/gamingCenterFeatures';
 
 const parseCommaList = (val: unknown): string[] | undefined => {
   if (val === undefined || val === null || val === '') return undefined;
@@ -74,12 +71,16 @@ export const searchGameCentersQuerySchema = z
       parseDeviceTypesList,
       z.array(z.nativeEnum(GameStationType)).optional()
     ),
+    features: z.preprocess(
+      parseFeatureQueryTokens,
+      z.array(z.nativeEnum(GamingCenterFeature)).optional()
+    ),
     amenities: z.preprocess(
       (val) => {
         const list = parseCommaList(val);
         return list ? list.map((x) => x.toLowerCase()) : undefined;
       },
-      z.array(z.enum(ALLOWED_AMENITIES)).optional()
+      z.array(z.enum(ALLOWED_PUBLIC_AMENITIES)).optional()
     ),
     hasFoodService: parseOptionalBoolean(),
     isVip: parseOptionalBoolean(),
@@ -174,6 +175,11 @@ export const searchGameCentersQuerySchema = z
     if (data.hasFoodService === true) amenitiesSet.add('food_service');
     if (data.isVip === true) amenitiesSet.add('vip');
     if (data.allowOnlineBooking === true) amenitiesSet.add('online_booking');
+    if (Array.isArray(data.features)) {
+      for (const feature of data.features) {
+        amenitiesSet.add(FEATURE_TO_AMENITY[feature]);
+      }
+    }
 
     const resolvedDate =
       data.date ??

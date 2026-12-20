@@ -12,7 +12,8 @@ export const upsertPolicySchema = z.object({
     monthlyTarget: z.number().int().min(0).nullable().optional(),
     maxPercentBps: z.number().int().min(0).max(10000).optional(),
     applyToOnlineOnly: z.boolean().optional(),
-    minimumFeeAmount: z.number().int().min(0).optional(),
+    minimumFeeAmount: z.number().int().min(0).nullable().optional(),
+    maximumFeeAmount: z.number().int().min(0).nullable().optional(),
     isActive: z.boolean().optional(),
   }).refine((data) => {
     if (data.type === CommissionType.PERCENT && data.percentBps === undefined) {
@@ -22,6 +23,15 @@ export const upsertPolicySchema = z.object({
       return false;
     }
     if (data.percentBps !== undefined && data.maxPercentBps !== undefined && data.percentBps > data.maxPercentBps) {
+      return false;
+    }
+    if (
+      data.minimumFeeAmount !== undefined &&
+      data.minimumFeeAmount !== null &&
+      data.maximumFeeAmount !== undefined &&
+      data.maximumFeeAmount !== null &&
+      data.minimumFeeAmount > data.maximumFeeAmount
+    ) {
       return false;
     }
     return true;

@@ -571,6 +571,17 @@ enum PlatformAdminChallengePurpose {
 // Identity Domain
 // =======================
 
+enum GamingCenterFeature {
+  MAFIA
+  WOMEN_ALLOWED
+  PARKING
+  CAFE
+  FOOD_SERVICE
+  BILLIARD
+  FOOSBALL
+  STREAMING_ROOM
+}
+
 model GamingCenter {
   id       String  @id @default(cuid())
   name     String
@@ -599,8 +610,9 @@ model GamingCenter {
   timezone       String   @default("Asia/Tehran")
   hourlyRate     Float    @default(0)
   vipHourlyRate  Float?
-  hasFoodService Boolean  @default(false)
-  games          String[] @default([])
+  hasFoodService Boolean               @default(false)
+  features       GamingCenterFeature[] @default([])
+  games          String[]              @default([])
 
   // Gaming Center Wallet (net balance after one-time completion commission deduction; 0% fee on withdrawal)
   walletBalance           Int       @default(0)
@@ -652,6 +664,8 @@ model GamingCenter {
   tournaments   Tournament[]
   groupBookings GroupBooking[]
   bookingHolds  BookingHold[]
+  mafiaSessions MafiaSession[]
+  mafiaBookings MafiaBooking[]
 
   // Operating Hours & Schedules & Closures
   schedules GamingCenterSchedule[]
@@ -801,6 +815,7 @@ model CustomerAccount {
   memberships        Membership[]
   groupBookings      GroupBooking[]
   bookingHolds       BookingHold[]
+  mafiaBookings      MafiaBooking[]
   discountUsages     DiscountUsage[]
 
   createdAt       DateTime        @default(now())
@@ -833,6 +848,7 @@ model CustomerProfile {
   reservations    Reservation[]
   groupBookings   GroupBooking[]
   bookingHolds    BookingHold[]
+  mafiaBookings   MafiaBooking[]
   waitlistEntries WaitlistEntry[]
 
   createdAt DateTime @default(now())
@@ -1265,6 +1281,9 @@ model GameCenterOnboarding {
   // Media draft
   logoMediaId     String?
   galleryMediaIds String[] @default([])
+
+  // Features draft
+  features GamingCenterFeature[] @default([])
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1804,6 +1823,7 @@ model Reservation {
   appliedCommissionPercentBps      Int?
   appliedCommissionFixedAmount     Int?
   appliedCommissionMinimumFeeAmount Int?
+  appliedCommissionMaximumFeeAmount Int?
   commissionSnapshotAt             DateTime?              @db.Timestamptz(6)
   commissionCalculationStatus      String?
   commissionCalculationError       String?                @db.Text
@@ -2312,6 +2332,9 @@ model Payment {
   bookingHoldId String?      @unique
   bookingHold   BookingHold? @relation(fields: [bookingHoldId], references: [id], onDelete: Cascade)
 
+  mafiaBookingId String?
+  mafiaBooking   MafiaBooking? @relation(fields: [mafiaBookingId], references: [id], onDelete: Cascade)
+
   amount   Int
   currency String
 
@@ -2351,6 +2374,7 @@ model Payment {
   @@unique(fields: [gamingCenterId, idempotencyKey], name: "idempotency_key")
   @@index([reservationId, paidAt])
   @@index([groupBookingId, paidAt])
+  @@index([mafiaBookingId, paidAt])
   @@index([status, paidAt])
   @@index([provider, status, paidAt])
   @@index([method, status, paidAt])
@@ -2618,8 +2642,9 @@ model CommissionPolicy {
   // Usually only charge commission for ONLINE bookings
   applyToOnlineOnly Boolean @default(true)
 
-  // Optional minimum fee
+  // Optional minimum & maximum fee
   minimumFeeAmount Int?
+  maximumFeeAmount Int?
 
   version       Int      @default(1)
   effectiveFrom DateTime @default(now()) @db.Timestamptz(6)
@@ -4831,4 +4856,97 @@ model FinanceExportJob {
 
   @@index([requestedByAdminId, createdAt])
   @@index([status, createdAt])
+}
+
+
+enum MafiaSessionStatus {
+  SCHEDULED
+  CONFIRMED
+  FULL
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum MafiaBookingStatus {
+  HOLD
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+  NO_SHOW
+  EXPIRED
+}
+
+model MafiaSession {
+  id             String       @id @default(cuid())
+  gamingCenterId String
+  gamingCenter   GamingCenter @relation(fields: [gamingCenterId], references: [id], onDelete: Cascade)
+
+  title          String
+  description    String?
+  sessionDate    DateTime     @db.Date
+  startTime      String
+  endTime        String
+  startAt        DateTime     @db.Timestamptz(6)
+  endAt          DateTime     @db.Timestamptz(6)
+
+  totalCapacity  Int
+  minPlayers     Int          @default(6)
+  pricePerPerson Int
+  currency       String       @default("IRR")
+
+  isActive Boolean            @default(true)
+  status   MafiaSessionStatus @default(SCHEDULED)
+
+  bookings MafiaBooking[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([gamingCenterId, isActive, startAt])
+  @@index([gamingCenterId, status, sessionDate])
+}
+
+model MafiaBooking {
+  id             String       @id @default(cuid())
+  mafiaSessionId String
+  mafiaSession   MafiaSession @relation(fields: [mafiaSessionId], references: [id], onDelete: Cascade)
+
+  gamingCenterId String
+  gamingCenter   GamingCenter @relation(fields: [gamingCenterId], references: [id], onDelete: Cascade)
+
+  customerProfileId String?
+  customerProfile   CustomerProfile? @relation(fields: [customerProfileId], references: [id], onDelete: SetNull)
+
+  customerAccountId String?
+  customerAccount   CustomerAccount? @relation(fields: [customerAccountId], references: [id], onDelete: SetNull)
+
+  customerName      String
+  customerPhone     String
+  seatsCount        Int
+  pricePerPerson    Int
+  totalAmount       Int
+  commissionAmount  Int     @default(0)
+  netPayoutAmount   Int     @default(0)
+  currency          String  @default("IRR")
+
+  status             MafiaBookingStatus @default(HOLD)
+  holdExpiresAt      DateTime?          @db.Timestamptz(6)
+  confirmedAt        DateTime?          @db.Timestamptz(6)
+  cancelledAt        DateTime?          @db.Timestamptz(6)
+  cancellationReason String?
+  completedAt        DateTime?          @db.Timestamptz(6)
+  settledToWalletAt  DateTime?          @db.Timestamptz(6)
+  refundedAmount     Int                @default(0)
+
+  notes    String?
+  payments Payment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([mafiaSessionId, status, holdExpiresAt])
+  @@index([gamingCenterId, status, createdAt])
+  @@index([customerAccountId, createdAt])
+  @@index([customerPhone])
 }

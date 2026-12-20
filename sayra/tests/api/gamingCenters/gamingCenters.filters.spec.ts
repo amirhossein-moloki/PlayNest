@@ -263,7 +263,14 @@ describe('Gaming Centers Advanced Filters & Station Custom Selection API', () =>
           where: expect.objectContaining({
             isActive: true,
             verificationStatus: 'APPROVED',
-            hasFoodService: true,
+            AND: expect.arrayContaining([
+              {
+                OR: [
+                  { features: { has: 'FOOD_SERVICE' } },
+                  { hasFoodService: true },
+                ],
+              },
+            ]),
             addresses: {
               some: {
                 AND: [

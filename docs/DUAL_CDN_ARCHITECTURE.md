@@ -317,3 +317,17 @@ All changes are additive and backward-compatible. You can roll back **without mo
    - Since existing server blocks (`${PLAYNEST_DOMAIN}`, `${API_DOMAIN}`, `${BLOG_DOMAIN}`) remain untouched, simply removing `CDN_IR_URL` / `CDN_GLOBAL_URL` restores pre-CDN URLs while existing DNS records keep resolving independently.
 3. **Full Code Revert (If needed):**
    - Revert the Dual-CDN commit via `git revert <commit-sha>` and re-run `docker compose up -d --build sayra sayra-worker nginx`.
+
+---
+
+## 11. ParsPack WCDN (`WCDN 3.9.66`) API Subdomain Requirements (`blog.sayra-booking.ir` & `api.sayra-booking.ir`)
+
+When API subdomains (`blog.sayra-booking.ir`, `api.sayra-booking.ir`) are proxied through ParsPack WCDN (`server: WCDN 3.9.66`), default WCDN settings break JWT token refresh and CORS error handling:
+
+1. **Disable Upstream Error Page Replacement (Critical):**
+   - By default, WCDN intercepts upstream HTTP `400`/`401`/`403`/`404`/`5xx` responses (`wcdn-nfc-reason: Status_Code` / `Authorization_Header` / `Http_Method`) and replaces the origin's JSON payload and CORS headers with a 50 KB ParsPack HTML error page (`<title>Upstream Error - Forbidden/Unauthorized/...</title>`).
+   - In the ParsPack CDN panel for `blog.sayra-booking.ir` and `api.sayra-booking.ir`, disable **Custom / Upstream Error Pages** (pass origin `4xx`/`5xx` bodies & headers through verbatim), **OR** disable CDN proxying (DNS-Only) on dynamic API subdomains so only dedicated static CDN hostnames (`ir-cdn.*`, `global-cdn.*`) sit behind CDN caching.
+2. **Cache Bypass on Dynamic API Paths:**
+   - Configure a CDN Cache Bypass rule for `/api/*`, `/admin/*`, `/platform-admin-panel*` (and whenever `Authorization` or `Cookie` headers are present). WCDN `SMART` caching ignores `Vary: Origin` on `Cache-Control: public` responses and can serve a cached `Access-Control-Allow-Origin` for one origin to another origin unless bypassed (origin Django `APISecurityCacheMiddleware` also switches cross-origin `Origin`-bearing API responses to `Cache-Control: private` as defense-in-depth).
+3. **Header Forwarding & Cache Purge:**
+   - Ensure `Authorization`, `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers`, and `Accept` headers are forwarded untouched to the origin Nginx gateway, and purge CDN cache on deployments.

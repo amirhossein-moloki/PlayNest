@@ -306,6 +306,125 @@ components:
           minLength: 3
           description: دلیل رد درخواست احراز هویت گیم‌نت که برای کاربر نمایش داده خواهد شد
           example: تصویر پروانه کسب تار و ناخوانا است
+    GamingCenterFeature:
+      type: string
+      enum:
+      - MAFIA
+      - WOMEN_ALLOWED
+      - PARKING
+      - CAFE
+      - FOOD_SERVICE
+      - BILLIARD
+      - FOOSBALL
+      - STREAMING_ROOM
+    MafiaSessionStatus:
+      type: string
+      enum:
+      - SCHEDULED
+      - CONFIRMED
+      - FULL
+      - IN_PROGRESS
+      - COMPLETED
+      - CANCELLED
+    MafiaBookingStatus:
+      type: string
+      enum:
+      - HOLD
+      - CONFIRMED
+      - CANCELLED
+      - COMPLETED
+      - NO_SHOW
+      - EXPIRED
+    MafiaSession:
+      type: object
+      properties:
+        id:
+          type: string
+        gamingCenterId:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        sessionDate:
+          type: string
+          format: date
+        startTime:
+          type: string
+        endTime:
+          type: string
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        totalCapacity:
+          type: integer
+        minPlayers:
+          type: integer
+        registeredSeats:
+          type: integer
+        heldSeats:
+          type: integer
+        usedSeats:
+          type: integer
+        remainingCapacity:
+          type: integer
+        isFull:
+          type: boolean
+        hasMinimumPlayers:
+          type: boolean
+        pricePerPerson:
+          type: integer
+        currency:
+          type: string
+        isActive:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/MafiaSessionStatus'
+    MafiaBooking:
+      type: object
+      properties:
+        id:
+          type: string
+        mafiaSessionId:
+          type: string
+        gamingCenterId:
+          type: string
+        customerName:
+          type: string
+        customerPhone:
+          type: string
+        seatsCount:
+          type: integer
+        pricePerPerson:
+          type: integer
+        totalAmount:
+          type: integer
+        commissionAmount:
+          type: integer
+        netPayoutAmount:
+          type: integer
+        currency:
+          type: string
+        status:
+          $ref: '#/components/schemas/MafiaBookingStatus'
+        holdExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        confirmedAt:
+          type: string
+          format: date-time
+          nullable: true
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+        refundedAmount:
+          type: integer
     PublicAmenityKey:
       type: string
       enum:
@@ -314,6 +433,13 @@ components:
       - online_booking
       - online_games
       - extra_controllers
+      - mafia
+      - women_allowed
+      - parking
+      - cafe
+      - billiard
+      - foosball
+      - streaming_room
     PublicGameCenterImage:
       type: object
       required:
@@ -578,6 +704,10 @@ components:
           type: integer
         consoleCount:
           type: integer
+        features:
+          type: array
+          items:
+            $ref: '#/components/schemas/GamingCenterFeature'
         amenities:
           type: array
           items:
@@ -3443,6 +3573,17 @@ components:
           type: boolean
         description:
           type: string
+        hasFoodService:
+          type: boolean
+          description: Legacy compatibility flag; automatically synced with FOOD_SERVICE in features
+        features:
+          type: array
+          items:
+            $ref: '#/components/schemas/GamingCenterFeature'
+        amenities:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicAmenityKey'
         hasDiscount:
           type: boolean
           description: Indicates whether the gaming center currently has any active discounts or campaigns
@@ -3960,6 +4101,10 @@ components:
         minimumFeeAmount:
           type: integer
           nullable: true
+        maximumFeeAmount:
+          type: integer
+          nullable: true
+          description: Optional maximum commission amount cap per reservation (e.g., 50000)
         isActive:
           type: boolean
         isPlatformDefault:
@@ -3998,6 +4143,12 @@ components:
         minimumFeeAmount:
           type: integer
           minimum: 0
+          nullable: true
+        maximumFeeAmount:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: Optional maximum commission amount cap per reservation (must be >= minimumFeeAmount if both are set)
         isActive:
           type: boolean
     CommissionPaymentInput:
@@ -11550,11 +11701,19 @@ paths:
       - name: amenities
         in: query
         required: false
-        description: Comma-separated or repeated amenity keys (`food_service`, `vip`, `online_booking`, `online_games`, `extra_controllers`)
+        description: Comma-separated or repeated amenity keys (`food_service`, `vip`, `online_booking`, `online_games`, `extra_controllers`, `mafia`, `women_allowed`, `parking`, `cafe`, `billiard`, `foosball`, `streaming_room`). Multiple amenities use AND semantics.
         schema:
           type: array
           items:
             $ref: '#/components/schemas/PublicAmenityKey'
+      - name: features
+        in: query
+        required: false
+        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `MAFIA,PARKING`). Multiple features use AND semantics.
+        schema:
+          type: array
+          items:
+            $ref: '#/components/schemas/GamingCenterFeature'
       - name: game
         in: query
         required: false
@@ -11711,10 +11870,19 @@ paths:
       - name: amenities
         in: query
         required: false
+        description: Comma-separated or repeated amenity keys. Multiple amenities use AND semantics.
         schema:
           type: array
           items:
             $ref: '#/components/schemas/PublicAmenityKey'
+      - name: features
+        in: query
+        required: false
+        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `MAFIA,PARKING`). Multiple features use AND semantics.
+        schema:
+          type: array
+          items:
+            $ref: '#/components/schemas/GamingCenterFeature'
       - name: game
         in: query
         required: false
@@ -11949,10 +12117,19 @@ paths:
       - name: amenities
         in: query
         required: false
+        description: Comma-separated or repeated amenity keys (`food_service`, `vip`, `online_booking`, `online_games`, `extra_controllers`, `mafia`, `women_allowed`, `parking`, `cafe`, `billiard`, `foosball`, `streaming_room`). Multiple amenities use AND semantics.
         schema:
           type: array
           items:
             $ref: '#/components/schemas/PublicAmenityKey'
+      - name: features
+        in: query
+        required: false
+        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `MAFIA,PARKING`). Multiple features use AND semantics.
+        schema:
+          type: array
+          items:
+            $ref: '#/components/schemas/GamingCenterFeature'
       - name: hasFoodService
         in: query
         required: false
@@ -14181,11 +14358,18 @@ paths:
           type: boolean
       - name: amenities
         in: query
-        description: Comma-separated or repeated amenity keys (`food_service`, `vip`, `online_booking`, `online_games`, `extra_controllers`)
+        description: Comma-separated or repeated amenity keys (`food_service`, `vip`, `online_booking`, `online_games`, `extra_controllers`, `mafia`, `women_allowed`, `parking`, `cafe`, `billiard`, `foosball`, `streaming_room`). Multiple amenities use AND semantics.
         schema:
           type: array
           items:
             $ref: '#/components/schemas/PublicAmenityKey'
+      - name: features
+        in: query
+        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `MAFIA,PARKING`). Multiple features use AND semantics.
+        schema:
+          type: array
+          items:
+            $ref: '#/components/schemas/GamingCenterFeature'
       - name: minRating
         in: query
         description: Filter by minimum average PUBLISHED customer rating (computed via groupBy mean)
@@ -14274,6 +14458,13 @@ paths:
                   maxItems: 100
                   items:
                     type: string
+                features:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/GamingCenterFeature'
+                hasFoodService:
+                  type: boolean
+                  description: Legacy compatibility flag; if features is also provided, features takes precedence.
       responses:
         '201':
           description: GamingCenter created
@@ -17420,6 +17611,13 @@ paths:
                   maxItems: 100
                   items:
                     type: string
+                features:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/GamingCenterFeature'
+                hasFoodService:
+                  type: boolean
+                  description: Legacy compatibility flag; if features is also provided, features takes precedence.
       responses:
         '200':
           description: Updated gaming center
@@ -17458,6 +17656,107 @@ paths:
                 $ref: '#/components/schemas/Success'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+  /gamingCenters/{id}/features:
+    patch:
+      summary: Enable, disable, or replace gaming center features
+      description: Allows gaming center managers or admins to enable, disable, or replace features/amenities for their gaming center. Supports `features` (replace), `enable` (add), `disable` (remove), and legacy `hasFoodService`.
+      tags:
+      - GamingCenters
+      operationId: patch_gamingCenters_id_features
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                features:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/GamingCenterFeature'
+                enable:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/GamingCenterFeature'
+                disable:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/GamingCenterFeature'
+                hasFoodService:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated gaming center features
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GamingCenter'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    put:
+      summary: Replace or toggle gaming center features
+      description: Alias for PATCH /gamingCenters/{id}/features allowing managers or admins to update features/amenities for their gaming center.
+      tags:
+      - GamingCenters
+      operationId: put_gamingCenters_id_features
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                features:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/GamingCenterFeature'
+                enable:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/GamingCenterFeature'
+                disable:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/GamingCenterFeature'
+                hasFoodService:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated gaming center features
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GamingCenter'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
   /gamingCenters/{gamingCenterId}/stations/{stationId}:
     get:
       summary: Get station by ID
@@ -22101,6 +22400,13 @@ paths:
                 managerPhone:
                   type: string
                   pattern: '^(\+98|0)?9\d{9}$'
+                features:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/GamingCenterFeature'
+                hasFoodService:
+                  type: boolean
+                  description: Legacy compatibility flag; if features is also provided, features takes precedence.
       responses:
         '201':
           description: Onboarding started and OTP sent
@@ -22301,6 +22607,55 @@ paths:
       responses:
         '200':
           description: Media references saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Success'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /onboarding/{id}/features:
+    put:
+      summary: Update onboarding features/amenities
+      description: Saves selected GamingCenterFeature values on the verified onboarding draft. Requires x-onboarding-token.
+      tags:
+      - GamingCenters
+      operationId: put_onboarding_id_features
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: x-onboarding-token
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                features:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/GamingCenterFeature'
+                hasFoodService:
+                  type: boolean
+                  description: Legacy compatibility flag; if features is also provided, features takes precedence.
+      responses:
+        '200':
+          description: Features saved
           content:
             application/json:
               schema:
@@ -26780,7 +27135,509 @@ paths:
           $ref: '#/components/responses/NotFoundError'
         '409':
           $ref: '#/components/responses/ConflictError'
+  /gamingCenters/{gamingCenterId}/mafia/sessions:
+    get:
+      summary: List Mafia sessions for a gaming center
+      description: Returns Mafia sessions with registeredSeats, heldSeats, and remainingCapacity.
+      tags:
+      - Mafia
+      operationId: get_gamingCenters_gamingCenterId_mafia_sessions
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: gamingCenterId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: List of Mafia sessions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Success'
+    post:
+      summary: Create a Mafia session
+      description: Creates a new Mafia session with capacity, minPlayers, and pricePerPerson.
+      tags:
+      - Mafia
+      operationId: post_gamingCenters_gamingCenterId_mafia_sessions
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: gamingCenterId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - title
+              - sessionDate
+              - startTime
+              - endTime
+              - totalCapacity
+              - pricePerPerson
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                  nullable: true
+                sessionDate:
+                  type: string
+                  format: date
+                startTime:
+                  type: string
+                endTime:
+                  type: string
+                totalCapacity:
+                  type: integer
+                minPlayers:
+                  type: integer
+                pricePerPerson:
+                  type: integer
+                isActive:
+                  type: boolean
+      responses:
+        '201':
+          description: Mafia session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MafiaSession'
+  /gamingCenters/{gamingCenterId}/mafia/sessions/{sessionId}:
+    get:
+      summary: Get Mafia session details and bookings
+      description: Returns Mafia session details with bookings list and remaining capacity.
+      tags:
+      - Mafia
+      operationId: get_gamingCenters_gamingCenterId_mafia_sessions_sessionId
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: gamingCenterId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Mafia session details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MafiaSession'
+    patch:
+      summary: Update a Mafia session
+      description: Updates Mafia session fields such as time, capacity, pricePerPerson, or isActive.
+      tags:
+      - Mafia
+      operationId: patch_gamingCenters_gamingCenterId_mafia_sessions_sessionId
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: gamingCenterId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Mafia session updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MafiaSession'
+    delete:
+      summary: Delete a Mafia session
+      description: Deletes a Mafia session if it has no active bookings.
+      tags:
+      - Mafia
+      operationId: delete_gamingCenters_gamingCenterId_mafia_sessions_sessionId
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: gamingCenterId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Mafia session deleted
+  /gamingCenters/{gamingCenterId}/mafia/sessions/{sessionId}/status:
+    patch:
+      summary: Update Mafia session status or active flag
+      description: Activates, deactivates, completes, or cancels a Mafia session (cancelling refunds paid bookings).
+      tags:
+      - Mafia
+      operationId: patch_gamingCenters_gamingCenterId_mafia_sessions_sessionId_status
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: gamingCenterId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  $ref: '#/components/schemas/MafiaSessionStatus'
+                isActive:
+                  type: boolean
+                cancellationReason:
+                  type: string
+      responses:
+        '200':
+          description: Mafia session status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MafiaSession'
+  /gamingCenters/{gamingCenterId}/mafia/bookings:
+    get:
+      summary: List Mafia bookings for a gaming center
+      description: Lists Mafia bookings for the gaming center with filtering by session, status, or search.
+      tags:
+      - Mafia
+      operationId: get_gamingCenters_gamingCenterId_mafia_bookings
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: gamingCenterId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: List of Mafia bookings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Success'
+  /gamingCenters/{gamingCenterId}/mafia/bookings/{bookingId}/status:
+    patch:
+      summary: Manage Mafia booking status
+      description: Confirms, completes (credits gaming center wallet), marks no-show, or cancels (refunds) a Mafia booking.
+      tags:
+      - Mafia
+      operationId: patch_gamingCenters_gamingCenterId_mafia_bookings_bookingId_status
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: gamingCenterId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: bookingId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - status
+              properties:
+                status:
+                  $ref: '#/components/schemas/MafiaBookingStatus'
+                cancellationReason:
+                  type: string
+      responses:
+        '200':
+          description: Mafia booking status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MafiaBooking'
+  /public/gamingCenters/{gamingCenterSlug}/mafia/sessions:
+    get:
+      summary: List active public Mafia sessions for a gaming center
+      description: Returns active upcoming Mafia sessions with time, pricePerPerson, and remainingCapacity.
+      tags:
+      - Mafia
+      operationId: get_public_gamingCenters_slug_mafia_sessions
+      security: []
+      parameters:
+      - name: gamingCenterSlug
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Active Mafia sessions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Success'
+  /public/gamingCenters/{gamingCenterSlug}/mafia/sessions/{sessionId}/book:
+    post:
+      summary: Reserve one or more seats in a Mafia session
+      description: Creates a Mafia booking hold with row-level locking to prevent overbooking.
+      tags:
+      - Mafia
+      operationId: post_public_gamingCenters_slug_mafia_sessions_sessionId_book
+      security: []
+      parameters:
+      - name: gamingCenterSlug
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - seatsCount
+              - customerName
+              - customerPhone
+              properties:
+                seatsCount:
+                  type: integer
+                  minimum: 1
+                customerName:
+                  type: string
+                customerPhone:
+                  type: string
+                notes:
+                  type: string
+      responses:
+        '201':
+          description: Mafia booking hold created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MafiaBooking'
+  /public/mafia/bookings/{bookingId}:
+    get:
+      summary: Get Mafia booking status
+      description: Returns Mafia booking status, payment info, and session details.
+      tags:
+      - Mafia
+      operationId: get_public_mafia_bookings_bookingId
+      security: []
+      parameters:
+      - name: bookingId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Mafia booking details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MafiaBooking'
+  /public/mafia/bookings/{bookingId}/pay:
+    post:
+      summary: Pay for a Mafia booking hold
+      description: Processes payment (WALLET, ONLINE, or MANUAL) and confirms the Mafia booking.
+      tags:
+      - Mafia
+      operationId: post_public_mafia_bookings_bookingId_pay
+      security: []
+      parameters:
+      - name: bookingId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                method:
+                  type: string
+                  enum:
+                  - ONLINE
+                  - WALLET
+                  - CASH
+                  - CARD
+                provider:
+                  type: string
+      responses:
+        '200':
+          description: Payment processed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Success'
+  /public/mafia/bookings/{bookingId}/cancel:
+    post:
+      summary: Cancel a Mafia booking
+      description: Cancels a Mafia booking, releases seats, and refunds paid amount to customer wallet.
+      tags:
+      - Mafia
+      operationId: post_public_mafia_bookings_bookingId_cancel
+      security: []
+      parameters:
+      - name: bookingId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                customerPhone:
+                  type: string
+      responses:
+        '200':
+          description: Mafia booking cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MafiaBooking'
+  /customer/mafia/sessions/{sessionId}/book:
+    post:
+      summary: Book Mafia session seats as authenticated customer
+      description: Creates a Mafia booking hold linked to the authenticated customer account.
+      tags:
+      - Mafia
+      operationId: post_customer_mafia_sessions_sessionId_book
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '201':
+          description: Mafia booking created
+  /customer/mafia/bookings:
+    get:
+      summary: List authenticated customer Mafia bookings
+      description: Lists all Mafia bookings belonging to the authenticated customer.
+      tags:
+      - Mafia
+      operationId: get_customer_mafia_bookings
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: List of customer Mafia bookings
+  /customer/mafia/bookings/{bookingId}:
+    get:
+      summary: Get authenticated customer Mafia booking
+      description: Returns Mafia booking details for the authenticated customer.
+      tags:
+      - Mafia
+      operationId: get_customer_mafia_bookings_bookingId
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: bookingId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Mafia booking details
+  /customer/mafia/bookings/{bookingId}/pay:
+    post:
+      summary: Pay for customer Mafia booking
+      description: Pays for a customer Mafia booking hold using wallet or online payment.
+      tags:
+      - Mafia
+      operationId: post_customer_mafia_bookings_bookingId_pay
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: bookingId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Payment processed
+  /customer/mafia/bookings/{bookingId}/cancel:
+    post:
+      summary: Cancel customer Mafia booking
+      description: Cancels a customer Mafia booking and refunds paid amount to customer wallet.
+      tags:
+      - Mafia
+      operationId: post_customer_mafia_bookings_bookingId_cancel
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: bookingId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Mafia booking cancelled
 tags:
+- name: Mafia
+  description: Mafia sessions and multi-seat reservations
 - name: PlatformFinance
   description: Platform Admin auditable financial, tax, invoice, double-entry accounting, reconciliation, and export endpoints (mounted at both /api/v1/platform-admin/finance and /api/platform-admin/finance)
 - name: Group Reservations

@@ -79,6 +79,12 @@ import {
   publicWaitlistRouter,
 } from '../modules/waitlist/waitlist.routes';
 import { iranCalendarRouter } from '../modules/iran-calendar/iran-calendar.routes';
+import {
+  customerMafiaRouter,
+  privateMafiaRouter,
+  publicMafiaBookingsRouter,
+  publicMafiaRouter,
+} from '../modules/mafia/mafia.routes';
 import cdnRouter from '../modules/cdn/cdn.routes';
 import {
   gamingCenterShortLinkCampaignsRouter,
@@ -244,6 +250,16 @@ router.use(webhooksRoutes);
 
 // --- Iranian Official Calendar Module ---
 router.use('/iran-calendar', iranCalendarRouter);
+
+// --- Mafia Sessions & Bookings Module ---
+router.use('/gamingCenters/:gamingCenterId/mafia', privateMafiaRouter);
+router.use(
+  '/public/gamingCenters/:gamingCenterSlug/mafia',
+  resolveGamingCenterBySlug,
+  publicMafiaRouter
+);
+router.use('/public/mafia/bookings', publicMafiaBookingsRouter);
+router.use('/customer/mafia', customerMafiaRouter);
 
 // --- Short Links, Redirects, Campaigns & Domain Security Module ---
 router.use('/short-links/r', shortLinkRedirectRouter);
