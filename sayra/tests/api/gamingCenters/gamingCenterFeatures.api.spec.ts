@@ -107,7 +107,7 @@ function makePublicCenter(overrides: Record<string, any> = {}) {
     hourlyRate: 100000,
     vipHourlyRate: null,
     hasFoodService: false,
-    features: [GamingCenterFeature.MAFIA, GamingCenterFeature.CAFE],
+    features: [GamingCenterFeature.BILLIARD, GamingCenterFeature.CAFE],
     games: ['CS2'],
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -203,14 +203,14 @@ describe('Gaming Center Features Architecture API', () => {
         name: 'Mafia House',
         slug: 'mafia-house',
         ownerId: 'owner-1',
-        features: ['MAFIA', 'PARKING', 'FOOD_SERVICE'],
+        features: ['BILLIARD', 'PARKING', 'FOOD_SERVICE'],
       });
 
     expect(res.status).toBe(201);
     expect(mockPrisma.gamingCenter.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          features: ['MAFIA', 'PARKING', 'FOOD_SERVICE'],
+          features: ['BILLIARD', 'PARKING', 'FOOD_SERVICE'],
           hasFoodService: true,
         }),
       })
@@ -286,7 +286,7 @@ describe('Gaming Center Features Architecture API', () => {
       slug: 'gc-1-slug',
       isActive: true,
       verificationStatus: 'APPROVED',
-      features: [GamingCenterFeature.MAFIA, GamingCenterFeature.FOOD_SERVICE],
+      features: [GamingCenterFeature.BILLIARD, GamingCenterFeature.FOOD_SERVICE],
       hasFoodService: true,
       addresses: [],
       stations: [],
@@ -332,7 +332,7 @@ describe('Gaming Center Features Architecture API', () => {
     expect(mockPrisma.gamingCenter.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          features: [GamingCenterFeature.MAFIA],
+          features: [GamingCenterFeature.BILLIARD],
           hasFoodService: false,
         }),
       })
@@ -342,27 +342,27 @@ describe('Gaming Center Features Architecture API', () => {
   it('returns features and derived amenities in Public API and filters by single & multiple features', async () => {
     const center = makePublicCenter({
       id: 'gc-pub-1',
-      features: [GamingCenterFeature.MAFIA, GamingCenterFeature.PARKING],
+      features: [GamingCenterFeature.BILLIARD, GamingCenterFeature.PARKING],
       hasFoodService: true, // legacy flag also preserved into FOOD_SERVICE
     });
     mockPrisma.gamingCenter.findMany.mockResolvedValue([center]);
     mockPrisma.gamingCenter.count.mockResolvedValue(1);
 
     const res = await request(app).get(
-      '/api/public/gamecenters?features=MAFIA,PARKING&amenities=food_service'
+      '/api/public/gamecenters?features=BILLIARD,PARKING&amenities=food_service'
     );
 
     expect(res.status).toBe(200);
     const item = res.body.data.data[0];
     expect(item.features).toEqual(
-      expect.arrayContaining(['MAFIA', 'PARKING', 'FOOD_SERVICE'])
+      expect.arrayContaining(['BILLIARD', 'PARKING', 'FOOD_SERVICE'])
     );
     expect(item.amenities).toEqual(
-      expect.arrayContaining(['mafia', 'parking', 'food_service', 'online_booking'])
+      expect.arrayContaining(['billiard', 'parking', 'food_service', 'online_booking'])
     );
 
     const whereArg = mockPrisma.gamingCenter.findMany.mock.calls[0][0].where;
-    expect(JSON.stringify(whereArg)).toContain('MAFIA');
+    expect(JSON.stringify(whereArg)).toContain('BILLIARD');
     expect(JSON.stringify(whereArg)).toContain('PARKING');
     expect(JSON.stringify(whereArg)).toContain('FOOD_SERVICE');
   });
@@ -371,23 +371,23 @@ describe('Gaming Center Features Architecture API', () => {
     const c1 = makePublicCenter({
       id: 'gc-s1',
       slug: 'gc-s1',
-      features: [GamingCenterFeature.MAFIA, GamingCenterFeature.PARKING, GamingCenterFeature.CAFE],
+      features: [GamingCenterFeature.BILLIARD, GamingCenterFeature.PARKING, GamingCenterFeature.CAFE],
     });
     const c2 = makePublicCenter({
       id: 'gc-s2',
       slug: 'gc-s2',
-      features: [GamingCenterFeature.MAFIA, GamingCenterFeature.WOMEN_ALLOWED],
+      features: [GamingCenterFeature.BILLIARD, GamingCenterFeature.WOMEN_ALLOWED],
       hasFoodService: true,
     });
     mockPrisma.gamingCenter.findMany.mockResolvedValue([c1, c2]);
 
-    const res = await request(app).get('/api/public/search/gamecenters?features=MAFIA');
+    const res = await request(app).get('/api/public/search/gamecenters?features=BILLIARD');
 
     expect(res.status).toBe(200);
     const amenityFacets = res.body.data.facets.amenities as Array<{ key: string; count: number }>;
     const facetMap = Object.fromEntries(amenityFacets.map((f) => [f.key, f.count]));
 
-    expect(facetMap.mafia).toBe(2);
+    expect(facetMap.billiard).toBe(2);
     expect(facetMap.parking).toBe(1);
     expect(facetMap.cafe).toBe(1);
     expect(facetMap.women_allowed).toBe(1);
@@ -402,20 +402,20 @@ describe('Gaming Center Features Architecture API', () => {
     mockPrisma.gameCenterOnboarding.create.mockResolvedValue({
       id: onboardingId,
       step: OnboardingStep.OTP_PENDING,
-      features: [GamingCenterFeature.MAFIA],
+      features: [GamingCenterFeature.BILLIARD],
     });
 
     const startRes = await request(app).post('/api/v1/onboarding/start').send({
       gameCenterName: 'Onboarding Mafia Club',
       managerFullName: 'Reza',
       managerPhone: '09123456789',
-      features: ['MAFIA'],
+      features: ['BILLIARD'],
     });
     expect(startRes.status).toBe(201);
     expect(mockPrisma.gameCenterOnboarding.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          features: [GamingCenterFeature.MAFIA],
+          features: [GamingCenterFeature.BILLIARD],
         }),
       })
     );
@@ -437,31 +437,31 @@ describe('Gaming Center Features Architecture API', () => {
       timezone: 'Asia/Tehran',
       logoMediaId: null,
       galleryMediaIds: [],
-      features: [GamingCenterFeature.MAFIA, GamingCenterFeature.CAFE, GamingCenterFeature.FOOD_SERVICE],
+      features: [GamingCenterFeature.BILLIARD, GamingCenterFeature.CAFE, GamingCenterFeature.FOOD_SERVICE],
       gamingCenterId: null,
     });
 
     mockPrisma.gameCenterOnboarding.update.mockResolvedValue({
       id: onboardingId,
       step: OnboardingStep.LOCATION_PENDING,
-      features: [GamingCenterFeature.MAFIA, GamingCenterFeature.CAFE, GamingCenterFeature.FOOD_SERVICE],
+      features: [GamingCenterFeature.BILLIARD, GamingCenterFeature.CAFE, GamingCenterFeature.FOOD_SERVICE],
     });
 
     const putRes = await request(app)
       .put(`/api/v1/onboarding/${onboardingId}/features`)
       .set('x-onboarding-token', token)
       .send({
-        features: ['MAFIA', 'CAFE', 'FOOD_SERVICE'],
+        features: ['BILLIARD', 'CAFE', 'FOOD_SERVICE'],
       });
     expect(putRes.status).toBe(200);
-    expect(putRes.body.data.features).toEqual(['MAFIA', 'CAFE', 'FOOD_SERVICE']);
+    expect(putRes.body.data.features).toEqual(['BILLIARD', 'CAFE', 'FOOD_SERVICE']);
 
     const previewRes = await request(app)
       .get(`/api/v1/onboarding/${onboardingId}/preview`)
       .set('x-onboarding-token', token);
     expect(previewRes.status).toBe(200);
     expect(previewRes.body.data.game_center.features).toEqual([
-      'MAFIA',
+      'BILLIARD',
       'CAFE',
       'FOOD_SERVICE',
     ]);
@@ -490,7 +490,7 @@ describe('Gaming Center Features Architecture API', () => {
     expect(mockPrisma.gamingCenter.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          features: ['MAFIA', 'CAFE', 'FOOD_SERVICE'],
+          features: ['BILLIARD', 'CAFE', 'FOOD_SERVICE'],
           hasFoodService: true,
         }),
       })
@@ -521,14 +521,14 @@ describe('Gaming Center Features Architecture API', () => {
       .patch('/api/v1/gamingCenters/gc-1/features')
       .set('Authorization', `Bearer ${managerToken}`)
       .send({
-        enable: ['MAFIA', 'FOOD_SERVICE'],
+        enable: ['BILLIARD', 'FOOD_SERVICE'],
       });
 
     expect(enableRes.status).toBe(200);
     expect(mockPrisma.gamingCenter.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          features: ['CAFE', 'MAFIA', 'FOOD_SERVICE'],
+          features: ['CAFE', 'BILLIARD', 'FOOD_SERVICE'],
           hasFoodService: true,
         }),
       })

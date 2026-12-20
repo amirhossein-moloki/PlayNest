@@ -1,7 +1,6 @@
 import { GamePlayMode, GamingCenterFeature, Prisma } from '@prisma/client';
 
 export const GAMING_CENTER_FEATURES = [
-  GamingCenterFeature.MAFIA,
   GamingCenterFeature.WOMEN_ALLOWED,
   GamingCenterFeature.PARKING,
   GamingCenterFeature.CAFE,
@@ -17,7 +16,6 @@ export const ALLOWED_PUBLIC_AMENITIES = [
   'online_booking',
   'online_games',
   'extra_controllers',
-  'mafia',
   'women_allowed',
   'parking',
   'cafe',
@@ -29,7 +27,6 @@ export const ALLOWED_PUBLIC_AMENITIES = [
 export type PublicAmenityKey = (typeof ALLOWED_PUBLIC_AMENITIES)[number];
 
 export const FEATURE_TO_AMENITY: Record<GamingCenterFeature, PublicAmenityKey> = {
-  [GamingCenterFeature.MAFIA]: 'mafia',
   [GamingCenterFeature.WOMEN_ALLOWED]: 'women_allowed',
   [GamingCenterFeature.PARKING]: 'parking',
   [GamingCenterFeature.CAFE]: 'cafe',
@@ -40,7 +37,6 @@ export const FEATURE_TO_AMENITY: Record<GamingCenterFeature, PublicAmenityKey> =
 };
 
 export const AMENITY_TO_FEATURE: Partial<Record<PublicAmenityKey, GamingCenterFeature>> = {
-  mafia: GamingCenterFeature.MAFIA,
   women_allowed: GamingCenterFeature.WOMEN_ALLOWED,
   parking: GamingCenterFeature.PARKING,
   cafe: GamingCenterFeature.CAFE,

@@ -1,6 +1,5 @@
 -- CreateEnum
 CREATE TYPE "GamingCenterFeature" AS ENUM (
-  'MAFIA',
   'WOMEN_ALLOWED',
   'PARKING',
   'CAFE',

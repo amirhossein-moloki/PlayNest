@@ -29,7 +29,7 @@ export const TABRIZ_CENTERS = [
     hourlyRate: 65000,
     vipHourlyRate: 95000,
     hasFoodService: false,
-    features: ['MAFIA', 'WOMEN_ALLOWED', 'CAFE'],
+    features: ['WOMEN_ALLOWED', 'CAFE'],
     games: ['CS2', 'Valorant', 'Warzone', 'Tekken 8', 'FIFA 24']
   },
   {

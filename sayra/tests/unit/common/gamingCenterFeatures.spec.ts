@@ -37,9 +37,9 @@ describe('gamingCenterFeatures utility & validators', () => {
   it('normalizes legacy hasFoodService = true into FOOD_SERVICE feature', () => {
     expect(normalizeCenterFeatures([], true)).toEqual([GamingCenterFeature.FOOD_SERVICE]);
     expect(
-      normalizeCenterFeatures([GamingCenterFeature.MAFIA, GamingCenterFeature.PARKING], true)
+      normalizeCenterFeatures([GamingCenterFeature.BILLIARD, GamingCenterFeature.PARKING], true)
     ).toEqual([
-      GamingCenterFeature.MAFIA,
+      GamingCenterFeature.BILLIARD,
       GamingCenterFeature.PARKING,
       GamingCenterFeature.FOOD_SERVICE,
     ]);
@@ -50,7 +50,7 @@ describe('gamingCenterFeatures utility & validators', () => {
 
   it('derives public amenities from features, legacy hasFoodService, and relations', () => {
     const amenities = deriveGamingCenterAmenities({
-      features: [GamingCenterFeature.MAFIA, GamingCenterFeature.WOMEN_ALLOWED],
+      features: [GamingCenterFeature.BILLIARD, GamingCenterFeature.WOMEN_ALLOWED],
       hasFoodService: true,
       vipHourlyRate: 150000,
       settings: { allowOnlineBooking: true },
@@ -60,7 +60,7 @@ describe('gamingCenterFeatures utility & validators', () => {
 
     expect(amenities).toEqual(
       expect.arrayContaining([
-        'mafia',
+        'billiard',
         'women_allowed',
         'food_service',
         'vip',
@@ -74,10 +74,10 @@ describe('gamingCenterFeatures utility & validators', () => {
   it('resolves create features and hasFoodService with features as primary source of truth', () => {
     expect(
       resolveCreateFeaturesAndFoodService({
-        features: [GamingCenterFeature.MAFIA, GamingCenterFeature.CAFE],
+        features: [GamingCenterFeature.BILLIARD, GamingCenterFeature.CAFE],
       })
     ).toEqual({
-      features: [GamingCenterFeature.MAFIA, GamingCenterFeature.CAFE],
+      features: [GamingCenterFeature.BILLIARD, GamingCenterFeature.CAFE],
       hasFoodService: false,
     });
 
@@ -107,11 +107,11 @@ describe('gamingCenterFeatures utility & validators', () => {
     expect(
       resolveUpdateFeaturesAndFoodService(
         { hasFoodService: true },
-        [GamingCenterFeature.MAFIA, GamingCenterFeature.PARKING]
+        [GamingCenterFeature.BILLIARD, GamingCenterFeature.PARKING]
       )
     ).toEqual({
       features: [
-        GamingCenterFeature.MAFIA,
+        GamingCenterFeature.BILLIARD,
         GamingCenterFeature.PARKING,
         GamingCenterFeature.FOOD_SERVICE,
       ],
@@ -121,24 +121,24 @@ describe('gamingCenterFeatures utility & validators', () => {
     expect(
       resolveUpdateFeaturesAndFoodService(
         { hasFoodService: false },
-        [GamingCenterFeature.MAFIA, GamingCenterFeature.FOOD_SERVICE]
+        [GamingCenterFeature.BILLIARD, GamingCenterFeature.FOOD_SERVICE]
       )
     ).toEqual({
-      features: [GamingCenterFeature.MAFIA],
+      features: [GamingCenterFeature.BILLIARD],
       hasFoodService: false,
     });
   });
 
   it('builds Prisma AND conditions for multiple amenities', () => {
-    const conditions = buildAmenityWhereConditions(['mafia', 'parking', 'food_service']);
+    const conditions = buildAmenityWhereConditions(['billiard', 'parking', 'food_service']);
     expect(conditions).toHaveLength(3);
-    expect(conditions[0]).toEqual({ features: { has: GamingCenterFeature.MAFIA } });
+    expect(conditions[0]).toEqual({ features: { has: GamingCenterFeature.BILLIARD } });
     expect(conditions[1]).toEqual({ features: { has: GamingCenterFeature.PARKING } });
     expect(conditions[2]).toEqual(buildHasFoodServiceWhereCondition(true));
   });
 
   it('parses feature query tokens case-insensitively and deduplicates', () => {
-    expect(parseFeatureQueryTokens('mafia, parking,MAFIA')).toEqual(['MAFIA', 'PARKING']);
+    expect(parseFeatureQueryTokens('billiard, parking,BILLIARD')).toEqual(['BILLIARD', 'PARKING']);
     expect(parseFeatureQueryTokens(['cafe', 'billiard'])).toEqual(['CAFE', 'BILLIARD']);
     expect(parseFeatureQueryTokens('')).toBeUndefined();
   });
@@ -149,9 +149,9 @@ describe('gamingCenterFeatures utility & validators', () => {
         name: 'Test Center',
         slug: 'test-center',
         ownerId: 'user-1',
-        features: ['MAFIA', 'PARKING'],
+        features: ['BILLIARD', 'PARKING'],
       }).features
-    ).toEqual([GamingCenterFeature.MAFIA, GamingCenterFeature.PARKING]);
+    ).toEqual([GamingCenterFeature.BILLIARD, GamingCenterFeature.PARKING]);
 
     expect(() =>
       createGamingCenterSchema.parse({
@@ -169,12 +169,12 @@ describe('gamingCenterFeatures utility & validators', () => {
     ).toThrow();
 
     expect(
-      listGamingCentersSchema.parse({ features: 'mafia,women_allowed' }).features
-    ).toEqual([GamingCenterFeature.MAFIA, GamingCenterFeature.WOMEN_ALLOWED]);
+      listGamingCentersSchema.parse({ features: 'billiard,women_allowed' }).features
+    ).toEqual([GamingCenterFeature.BILLIARD, GamingCenterFeature.WOMEN_ALLOWED]);
 
     expect(
-      listPublicGameCentersQuerySchema.parse({ amenities: 'mafia,cafe' }).amenities
-    ).toEqual(['mafia', 'cafe']);
+      listPublicGameCentersQuerySchema.parse({ amenities: 'billiard,cafe' }).amenities
+    ).toEqual(['billiard', 'cafe']);
 
     expect(
       searchGameCentersQuerySchema.parse({ features: 'PARKING,CAFE' }).amenities
@@ -185,9 +185,9 @@ describe('gamingCenterFeatures utility & validators', () => {
         gameCenterName: 'New Center',
         managerFullName: 'Ali',
         managerPhone: '09123456789',
-        features: ['MAFIA'],
+        features: ['BILLIARD'],
       }).features
-    ).toEqual([GamingCenterFeature.MAFIA]);
+    ).toEqual([GamingCenterFeature.BILLIARD]);
 
     expect(
       updateFeaturesSchema.parse({ features: ['STREAMING_ROOM', 'FOOSBALL'] }).features

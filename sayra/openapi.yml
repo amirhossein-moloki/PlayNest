@@ -309,7 +309,6 @@ components:
     GamingCenterFeature:
       type: string
       enum:
-      - MAFIA
       - WOMEN_ALLOWED
       - PARKING
       - CAFE
@@ -433,7 +432,6 @@ components:
       - online_booking
       - online_games
       - extra_controllers
-      - mafia
       - women_allowed
       - parking
       - cafe
@@ -11709,7 +11707,7 @@ paths:
       - name: features
         in: query
         required: false
-        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `MAFIA,PARKING`). Multiple features use AND semantics.
+        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `CAFE,PARKING`). Multiple features use AND semantics.
         schema:
           type: array
           items:
@@ -11878,7 +11876,7 @@ paths:
       - name: features
         in: query
         required: false
-        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `MAFIA,PARKING`). Multiple features use AND semantics.
+        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `CAFE,PARKING`). Multiple features use AND semantics.
         schema:
           type: array
           items:
@@ -12125,7 +12123,7 @@ paths:
       - name: features
         in: query
         required: false
-        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `MAFIA,PARKING`). Multiple features use AND semantics.
+        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `CAFE,PARKING`). Multiple features use AND semantics.
         schema:
           type: array
           items:
@@ -14365,7 +14363,7 @@ paths:
             $ref: '#/components/schemas/PublicAmenityKey'
       - name: features
         in: query
-        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `MAFIA,PARKING`). Multiple features use AND semantics.
+        description: Comma-separated or repeated GamingCenterFeature enum values (e.g., `CAFE,PARKING`). Multiple features use AND semantics.
         schema:
           type: array
           items:

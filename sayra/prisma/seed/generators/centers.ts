@@ -48,7 +48,6 @@ export const RAW_10_CENTERS: SeedCenterDefinition[] = [
       GamingCenterFeature.FOOD_SERVICE,
       GamingCenterFeature.CAFE,
       GamingCenterFeature.PARKING,
-      GamingCenterFeature.MAFIA,
     ],
     games: ['Counter-Strike 2', 'FC 25', 'Mortal Kombat 1', 'Valorant'],
     archetype: 'FLAGSHIP',

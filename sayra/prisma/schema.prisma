@@ -572,7 +572,6 @@ enum PlatformAdminChallengePurpose {
 // =======================
 
 enum GamingCenterFeature {
-  MAFIA
   WOMEN_ALLOWED
   PARKING
   CAFE
