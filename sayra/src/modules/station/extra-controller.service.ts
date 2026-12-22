@@ -64,7 +64,9 @@ export async function isExtraControllerSupportedForStation(
 
   const matchingDeviceType = await client.deviceType.findFirst({
     where: {
-      category: station.stationType as GameStationType,
+      category: {
+        legacyStationType: station.stationType as GameStationType,
+      },
       isActive: true,
       extraControllerEnabled: true,
     },

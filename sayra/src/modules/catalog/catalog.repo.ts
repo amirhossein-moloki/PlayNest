@@ -15,6 +15,9 @@ import {
   CreateGameCatalogInput,
   UpdateGameCatalogInput,
   ListGameCatalogQuery,
+  CreateDeviceCategoryInput,
+  UpdateDeviceCategoryInput,
+  ListDeviceCategoryQuery,
   CreateDeviceTypeInput,
   UpdateDeviceTypeInput,
   ListDeviceTypeQuery,
@@ -22,42 +25,234 @@ import {
 } from './catalog.validator';
 import { getPaginationParams, formatPaginatedResult } from '../../common/utils/pagination';
 
-// ==========================================
-// Device Type Repository (Dynamic Device Types)
-// ==========================================
-
-export async function createDeviceType(data: CreateDeviceTypeInput) {
-  const generatedSlug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
-  const slug = data.slug || generatedSlug || `device-type-${Date.now()}`;
-  return prisma.deviceType.create({
-    data: {
-      name: data.name,
-      slug,
-      description: data.description,
-      icon: data.icon,
-      category: data.category,
-      isActive: data.isActive ?? true,
-      extraControllerEnabled: data.extraControllerEnabled ?? false,
+const DEVICE_TYPE_INCLUDE = {
+  category: {
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      icon: true,
+      isActive: true,
+      sortOrder: true,
+      legacyStationType: true,
     },
-  });
+  },
+  _count: {
+    select: {
+      deviceCatalogs: true,
+      stations: true,
+    },
+  },
+} as const;
+
+function buildCatalogSlug(name: string, explicitSlug: string | undefined, fallbackPrefix: string): string {
+  if (explicitSlug) return explicitSlug;
+  const generated = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)+/g, '');
+  return generated || `${fallbackPrefix}-${Date.now()}`;
 }
 
-export async function findDeviceTypeById(id: string) {
-  return prisma.deviceType.findUnique({
+function handleCatalogUniqueError(error: unknown, entityLabel: string): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    const target = Array.isArray(error.meta?.target) ? error.meta.target.join(', ') : String(error.meta?.target ?? '');
+    if (target.includes('slug')) {
+      throw new AppError(`${entityLabel} with this slug already exists`, httpStatus.CONFLICT);
+    }
+    if (target.includes('name')) {
+      throw new AppError(`${entityLabel} with this name already exists`, httpStatus.CONFLICT);
+    }
+    throw new AppError(`${entityLabel} already exists`, httpStatus.CONFLICT);
+  }
+  throw error;
+}
+
+async function assertActiveDeviceCategory(categoryId: string) {
+  const category = await prisma.deviceCategory.findUnique({
+    where: { id: categoryId },
+    select: { id: true, isActive: true },
+  });
+  if (!category) {
+    throw new AppError('Device category not found', httpStatus.NOT_FOUND);
+  }
+  if (!category.isActive) {
+    throw new AppError('Cannot assign a device type to an inactive device category', httpStatus.BAD_REQUEST);
+  }
+  return category;
+}
+
+// ==========================================
+// Device Category Repository (Dynamic Categories)
+// ==========================================
+
+export async function createDeviceCategory(data: CreateDeviceCategoryInput) {
+  const slug = buildCatalogSlug(data.name, data.slug, 'device-category');
+  try {
+    return await prisma.deviceCategory.create({
+      data: {
+        name: data.name,
+        slug,
+        description: data.description,
+        icon: data.icon,
+        isActive: data.isActive ?? true,
+        sortOrder: data.sortOrder ?? 0,
+        legacyStationType: data.legacyStationType ?? null,
+      },
+      include: {
+        _count: {
+          select: {
+            deviceTypes: true,
+          },
+        },
+      },
+    });
+  } catch (error) {
+    handleCatalogUniqueError(error, 'Device category');
+  }
+}
+
+export async function findDeviceCategoryById(id: string) {
+  return prisma.deviceCategory.findUnique({
     where: { id },
     include: {
+      deviceTypes: {
+        orderBy: [{ name: 'asc' }],
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          description: true,
+          icon: true,
+          isActive: true,
+          extraControllerEnabled: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
       _count: {
         select: {
-          deviceCatalogs: true,
-          stations: true,
+          deviceTypes: true,
         },
       },
     },
   });
 }
 
+export async function findDeviceCategories(query: ListDeviceCategoryQuery) {
+  const { page, limit, search, isActive, sortBy, sortOrder } = query;
+  const { skip, take } = getPaginationParams(page, limit);
+
+  const where: Prisma.DeviceCategoryWhereInput = {};
+
+  if (isActive !== undefined) {
+    where.isActive = isActive;
+  }
+
+  if (search) {
+    const variants = buildPersianArabicSearchVariants(search);
+    where.OR = variants.flatMap((v) => [
+      { name: { contains: v, mode: 'insensitive' } },
+      { slug: { contains: v, mode: 'insensitive' } },
+      { description: { contains: v, mode: 'insensitive' } },
+    ]);
+  }
+
+  const orderBy: Prisma.DeviceCategoryOrderByWithRelationInput[] = sortBy
+    ? [{ [sortBy]: sortOrder }]
+    : [{ sortOrder: 'asc' }, { createdAt: 'asc' }];
+
+  const [data, total] = await Promise.all([
+    prisma.deviceCategory.findMany({
+      where,
+      skip,
+      take,
+      orderBy,
+      include: {
+        _count: {
+          select: {
+            deviceTypes: true,
+          },
+        },
+      },
+    }),
+    prisma.deviceCategory.count({ where }),
+  ]);
+
+  return formatPaginatedResult(data, total, page, limit);
+}
+
+export async function updateDeviceCategory(id: string, data: UpdateDeviceCategoryInput) {
+  try {
+    return await prisma.deviceCategory.update({
+      where: { id },
+      data,
+      include: {
+        _count: {
+          select: {
+            deviceTypes: true,
+          },
+        },
+      },
+    });
+  } catch (error) {
+    handleCatalogUniqueError(error, 'Device category');
+  }
+}
+
+export async function deleteDeviceCategory(id: string) {
+  return prisma.$transaction(async (tx) => {
+    const linkedDeviceTypesCount = await tx.deviceType.count({
+      where: { categoryId: id },
+    });
+
+    if (linkedDeviceTypesCount > 0) {
+      throw new AppError(
+        `Cannot delete device category with ${linkedDeviceTypesCount} associated device type(s). Reassign or delete them first.`,
+        httpStatus.CONFLICT
+      );
+    }
+
+    return tx.deviceCategory.delete({
+      where: { id },
+    });
+  });
+}
+
+// ==========================================
+// Device Type Repository (Dynamic Device Types)
+// ==========================================
+
+export async function createDeviceType(data: CreateDeviceTypeInput) {
+  await assertActiveDeviceCategory(data.categoryId);
+  const slug = buildCatalogSlug(data.name, data.slug, 'device-type');
+  try {
+    return await prisma.deviceType.create({
+      data: {
+        name: data.name,
+        slug,
+        description: data.description,
+        icon: data.icon,
+        categoryId: data.categoryId,
+        isActive: data.isActive ?? true,
+        extraControllerEnabled: data.extraControllerEnabled ?? false,
+      },
+      include: DEVICE_TYPE_INCLUDE,
+    });
+  } catch (error) {
+    handleCatalogUniqueError(error, 'Device type');
+  }
+}
+
+export async function findDeviceTypeById(id: string) {
+  return prisma.deviceType.findUnique({
+    where: { id },
+    include: DEVICE_TYPE_INCLUDE,
+  });
+}
+
 export async function findDeviceTypes(query: ListDeviceTypeQuery) {
-  const { page, limit, search, isActive, sortBy, sortOrder, category, extraControllerEnabled } = query;
+  const { page, limit, search, isActive, sortBy, sortOrder, categoryId, extraControllerEnabled } = query;
   const { skip, take } = getPaginationParams(page, limit);
 
   const where: Prisma.DeviceTypeWhereInput = {};
@@ -70,8 +265,8 @@ export async function findDeviceTypes(query: ListDeviceTypeQuery) {
     where.extraControllerEnabled = extraControllerEnabled;
   }
 
-  if (category) {
-    where.category = category;
+  if (categoryId) {
+    where.categoryId = categoryId;
   }
 
   if (search) {
@@ -89,14 +284,7 @@ export async function findDeviceTypes(query: ListDeviceTypeQuery) {
       skip,
       take,
       orderBy: sortBy ? { [sortBy]: sortOrder } : { createdAt: 'desc' },
-      include: {
-        _count: {
-          select: {
-            deviceCatalogs: true,
-            stations: true,
-          },
-        },
-      },
+      include: DEVICE_TYPE_INCLUDE,
     }),
     prisma.deviceType.count({ where }),
   ]);
@@ -105,10 +293,18 @@ export async function findDeviceTypes(query: ListDeviceTypeQuery) {
 }
 
 export async function updateDeviceType(id: string, data: UpdateDeviceTypeInput) {
-  return prisma.deviceType.update({
-    where: { id },
-    data,
-  });
+  if (data.categoryId !== undefined) {
+    await assertActiveDeviceCategory(data.categoryId);
+  }
+  try {
+    return await prisma.deviceType.update({
+      where: { id },
+      data,
+      include: DEVICE_TYPE_INCLUDE,
+    });
+  } catch (error) {
+    handleCatalogUniqueError(error, 'Device type');
+  }
 }
 
 export async function deleteDeviceType(id: string) {

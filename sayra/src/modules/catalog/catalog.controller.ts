@@ -10,6 +10,9 @@ import {
   withPublicCache,
 } from '../../common/utils/publicCache';
 import {
+  CreateDeviceCategoryInput,
+  UpdateDeviceCategoryInput,
+  listDeviceCategorySchema,
   CreateDeviceTypeInput,
   UpdateDeviceTypeInput,
   listDeviceTypeSchema,
@@ -22,6 +25,97 @@ import {
   ReplaceGameAliasesInput,
   MergeGamesInput,
 } from './catalog.validator';
+
+// ==========================================
+// Device Category Controllers (Dynamic Categories)
+// ==========================================
+
+export async function createDeviceCategory(
+  req: Request<unknown, unknown, CreateDeviceCategoryInput>,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    const category = await CatalogStation.createDeviceCategory(req.body);
+    void invalidateAllPublicDiscoveryCaches();
+    res.created(category);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getDeviceCategories(req: Request, res: Response, next: NextFunction) {
+  try {
+    const query = listDeviceCategorySchema.parse(req.query);
+    if (!req.originalUrl?.includes('/platform-admin')) {
+      const cacheKey = buildSortedCacheKey(
+        'public:catalog:device-categories',
+        query as unknown as Record<string, unknown>
+      );
+      const result = await withPublicCache(cacheKey, 300, () =>
+        CatalogStation.getDeviceCategories(query)
+      );
+      setPublicCacheHeaders(res, 300, 600, 600);
+      res.ok(result);
+      return;
+    }
+    const result = await CatalogStation.getDeviceCategories(query);
+    res.ok(result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getDeviceCategoryById(
+  req: Request<{ id: string }>,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    if (!req.originalUrl?.includes('/platform-admin')) {
+      const category = await withPublicCache(
+        `public:catalog:device-category:${req.params.id}`,
+        300,
+        () => CatalogStation.getDeviceCategoryById(req.params.id)
+      );
+      setPublicCacheHeaders(res, 300, 600, 600);
+      res.ok(category);
+      return;
+    }
+    const category = await CatalogStation.getDeviceCategoryById(req.params.id);
+    res.ok(category);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateDeviceCategory(
+  req: Request<{ id: string }, unknown, UpdateDeviceCategoryInput>,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    const updated = await CatalogStation.updateDeviceCategory(req.params.id, req.body);
+    void invalidateAllPublicDiscoveryCaches();
+    res.ok(updated);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function deleteDeviceCategory(
+  req: Request<{ id: string }>,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    await CatalogStation.deleteDeviceCategory(req.params.id);
+    void invalidateAllPublicDiscoveryCaches();
+    res.noContent();
+  } catch (error) {
+    next(error);
+  }
+}
 
 // ==========================================
 // Device Type Controllers (Dynamic Device Types)

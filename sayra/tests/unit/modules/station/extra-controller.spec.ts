@@ -23,15 +23,42 @@ describe('Extra Controller Management System', () => {
   describe('1. Admin DeviceType extraControllerEnabled configuration', () => {
     it('should validate extraControllerEnabled on create and update DeviceType schemas', () => {
       const created = createDeviceTypeSchema.parse({
-        body: { name: 'PS5', category: 'PLAYSTATION 5', extraControllerEnabled: true },
+        body: { name: 'PS5', categoryId: 'cldevcatps512345678901234', extraControllerEnabled: true },
       });
       expect(created.body.extraControllerEnabled).toBe(true);
+      expect(created.body.categoryId).toBe('cldevcatps512345678901234');
 
       const updated = updateDeviceTypeSchema.parse({
         params: { id: 'clxxxxxxxxxxxxxxxxxxxxxxxxx' },
         body: { extraControllerEnabled: false },
       });
       expect(updated.body.extraControllerEnabled).toBe(false);
+    });
+
+    it('should fall back to DeviceCategory.legacyStationType when station has no direct deviceTypeRef', async () => {
+      const findFirst = jest.fn<(...args: any[]) => Promise<any>>().mockResolvedValue({ id: 'dt-ps5' });
+      const mockClient = {
+        gameStation: {
+          findUnique: jest.fn<(...args: any[]) => Promise<any>>().mockResolvedValue({
+            stationType: 'PLAYSTATION_5',
+            deviceTypeId: null,
+            deviceTypeRef: null,
+            catalogDevice: null,
+          }),
+        },
+        deviceType: { findFirst },
+      };
+
+      expect(await isExtraControllerSupportedForStation('st-legacy-ps5', mockClient as any)).toBe(true);
+      expect(findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            category: { legacyStationType: 'PLAYSTATION_5' },
+            isActive: true,
+            extraControllerEnabled: true,
+          }),
+        })
+      );
     });
 
     it('should detect DeviceType extraControllerEnabled via deviceTypeRef or catalogDevice', async () => {

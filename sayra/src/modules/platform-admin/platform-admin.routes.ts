@@ -17,6 +17,8 @@ import { PlatformGamingCenterWithdrawalsController } from './gaming-center-withd
 import { validate } from '../../common/middleware/validate';
 import * as CatalogController from '../catalog/catalog.controller';
 import {
+  createDeviceCategorySchema,
+  updateDeviceCategorySchema,
   createDeviceTypeSchema,
   updateDeviceTypeSchema,
   catalogIdParamSchema,
@@ -257,6 +259,13 @@ router.post(
 
 // System-wide Audit Logs
 router.get('/audit-logs', asyncHandler(PlatformAdminController.listAuditLogs));
+
+// Dynamic Device Categories Management (also accessible at /platform-admin/catalog/device-categories)
+router.get('/device-categories', asyncHandler(CatalogController.getDeviceCategories));
+router.post('/device-categories', validate(createDeviceCategorySchema), asyncHandler(CatalogController.createDeviceCategory));
+router.get('/device-categories/:id', validate(catalogIdParamSchema), asyncHandler(CatalogController.getDeviceCategoryById));
+router.patch('/device-categories/:id', validate(updateDeviceCategorySchema), asyncHandler(CatalogController.updateDeviceCategory));
+router.delete('/device-categories/:id', validate(catalogIdParamSchema), asyncHandler(CatalogController.deleteDeviceCategory));
 
 // Dynamic Device Types Management (also accessible at /platform-admin/catalog/device-types)
 router.get('/device-types', asyncHandler(CatalogController.getDeviceTypes));

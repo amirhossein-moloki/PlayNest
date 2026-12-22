@@ -1,5 +1,8 @@
 import * as CatalogRepo from './catalog.repo';
 import {
+  CreateDeviceCategoryInput,
+  UpdateDeviceCategoryInput,
+  ListDeviceCategoryQuery,
   CreateDeviceTypeInput,
   UpdateDeviceTypeInput,
   ListDeviceTypeQuery,
@@ -14,6 +17,36 @@ import {
 } from './catalog.validator';
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
+
+// ==========================================
+// Device Category Station Logic (Dynamic Categories)
+// ==========================================
+
+export async function createDeviceCategory(data: CreateDeviceCategoryInput) {
+  return CatalogRepo.createDeviceCategory(data);
+}
+
+export async function getDeviceCategoryById(id: string) {
+  const category = await CatalogRepo.findDeviceCategoryById(id);
+  if (!category) {
+    throw new AppError('Device category not found', httpStatus.NOT_FOUND);
+  }
+  return category;
+}
+
+export async function getDeviceCategories(query: ListDeviceCategoryQuery) {
+  return CatalogRepo.findDeviceCategories(query);
+}
+
+export async function updateDeviceCategory(id: string, data: UpdateDeviceCategoryInput) {
+  await getDeviceCategoryById(id);
+  return CatalogRepo.updateDeviceCategory(id, data);
+}
+
+export async function deleteDeviceCategory(id: string) {
+  await getDeviceCategoryById(id);
+  return CatalogRepo.deleteDeviceCategory(id);
+}
 
 // ==========================================
 // Device Type Station Logic (Dynamic Device Types)

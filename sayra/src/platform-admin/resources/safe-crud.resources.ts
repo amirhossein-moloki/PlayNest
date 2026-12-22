@@ -17,7 +17,7 @@ import { invalidateAllPublicDiscoveryCaches } from '../../common/utils/publicCac
 /**
  * Creates actions with audit logging, cache invalidation, and media lifecycle management for catalog items.
  */
-function createCatalogActions(entityName: 'DeviceCatalog' | 'GameCatalog' | 'DeviceType' | 'GameAlias' | 'GameStationGame'): Record<string, any> {
+function createCatalogActions(entityName: 'DeviceCategory' | 'DeviceCatalog' | 'GameCatalog' | 'DeviceType' | 'GameAlias' | 'GameStationGame'): Record<string, any> {
   return {
     edit: {
       after: async (originalResponse: any, request: any, context: any) => {
@@ -155,6 +155,20 @@ export function getSafeCrudResources(components?: { coverImageComponentId?: stri
       },
     },
     {
+      resource: getPrismaModelTarget('DeviceCategory'),
+      options: {
+        navigation: ADMIN_NAVIGATION_GROUPS.STATIONS_CATALOG,
+        actions: createCatalogActions('DeviceCategory'),
+        properties: {
+          ...buildSensitivePropertiesConfiguration(),
+          id: { isVisible: { list: true, show: true, edit: false, filter: true } },
+          legacyStationType: { availableValues: STATION_TYPE_AVAILABLE_VALUES },
+          createdAt: { isVisible: { list: true, show: true, edit: false, filter: true } },
+          updatedAt: { isVisible: { list: false, show: true, edit: false, filter: false } },
+        },
+      },
+    },
+    {
       resource: getPrismaModelTarget('DeviceType'),
       options: {
         navigation: ADMIN_NAVIGATION_GROUPS.STATIONS_CATALOG,
@@ -162,7 +176,6 @@ export function getSafeCrudResources(components?: { coverImageComponentId?: stri
         properties: {
           ...buildSensitivePropertiesConfiguration(),
           id: { isVisible: { list: true, show: true, edit: false, filter: true } },
-          category: { availableValues: STATION_TYPE_AVAILABLE_VALUES },
           createdAt: { isVisible: { list: true, show: true, edit: false, filter: true } },
           updatedAt: { isVisible: { list: false, show: true, edit: false, filter: false } },
         },

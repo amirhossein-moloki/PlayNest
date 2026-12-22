@@ -201,14 +201,58 @@ export const mergeGamesSchema = z.object({
   }),
 });
 
+// Device Category Schemas (Dynamic Device Categories)
+export const createDeviceCategorySchema = z.object({
+  body: z.object({
+    name: z.string().trim().min(1, 'Name is required').max(100, 'Name is too long'),
+    slug: z
+      .string()
+      .trim()
+      .min(1, 'Slug is required')
+      .max(100, 'Slug is too long')
+      .regex(/^[a-z0-9-]+$/, 'Slug must be alphanumeric with hyphens')
+      .optional(),
+    description: z.string().trim().max(500, 'Description is too long').optional().nullable(),
+    icon: z.string().trim().max(200, 'Icon is too long').optional().nullable(),
+    isActive: z.preprocess(parseBoolean, z.boolean().optional().default(true)),
+    sortOrder: z.coerce.number().int().min(0, 'Sort order must be 0 or greater').optional().default(0),
+    legacyStationType: zodGameStationTypeOptional().nullable(),
+  }),
+});
+
+export const updateDeviceCategorySchema = z.object({
+  params: z.object({
+    id: idSchema('Invalid device category ID format'),
+  }),
+  body: z.object({
+    name: z.string().trim().min(1, 'Name cannot be empty').max(100, 'Name is too long').optional(),
+    slug: z
+      .string()
+      .trim()
+      .min(1, 'Slug cannot be empty')
+      .max(100, 'Slug is too long')
+      .regex(/^[a-z0-9-]+$/, 'Slug must be alphanumeric with hyphens')
+      .optional(),
+    description: z.string().trim().max(500, 'Description is too long').optional().nullable(),
+    icon: z.string().trim().max(200, 'Icon is too long').optional().nullable(),
+    isActive: z.preprocess(parseBoolean, z.boolean().optional()),
+    sortOrder: z.coerce.number().int().min(0, 'Sort order must be 0 or greater').optional(),
+    legacyStationType: zodGameStationTypeOptional().nullable(),
+  }),
+});
+
+export const listDeviceCategorySchema = baseFilterSchema.extend({
+  isActive: parseOptionalBoolean(),
+});
+
 // Device Type Schemas (Dynamic Device Types)
 export const createDeviceTypeSchema = z.object({
   body: z.object({
-    name: z.string().min(1, 'Name is required'),
-    slug: z.string().min(1, 'Slug is required').regex(/^[a-z0-9-]+$/, 'Slug must be alphanumeric with hyphens').optional(),
+    name: z.string().trim().min(1, 'Name is required'),
+    slug: z.string().trim().min(1, 'Slug is required').regex(/^[a-z0-9-]+$/, 'Slug must be alphanumeric with hyphens').optional(),
     description: z.string().optional().nullable(),
     icon: z.string().optional().nullable(),
-    category: zodGameStationType().default(GameStationType.PC),
+    categoryId: idSchema('Invalid device category ID format'),
     isActive: z.preprocess(parseBoolean, z.boolean().optional().default(true)),
     extraControllerEnabled: z.preprocess(parseBoolean, z.boolean().optional().default(false)),
   }),
@@ -219,18 +263,18 @@ export const updateDeviceTypeSchema = z.object({
     id: idSchema('Invalid device type ID format'),
   }),
   body: z.object({
-    name: z.string().min(1, 'Name cannot be empty').optional(),
-    slug: z.string().min(1, 'Slug cannot be empty').regex(/^[a-z0-9-]+$/, 'Slug must be alphanumeric with hyphens').optional(),
+    name: z.string().trim().min(1, 'Name cannot be empty').optional(),
+    slug: z.string().trim().min(1, 'Slug cannot be empty').regex(/^[a-z0-9-]+$/, 'Slug must be alphanumeric with hyphens').optional(),
     description: z.string().optional().nullable(),
     icon: z.string().optional().nullable(),
-    category: zodGameStationTypeOptional(),
+    categoryId: idSchema('Invalid device category ID format').optional(),
     isActive: z.preprocess(parseBoolean, z.boolean().optional()),
     extraControllerEnabled: z.preprocess(parseBoolean, z.boolean().optional()),
   }),
 });
 
 export const listDeviceTypeSchema = baseFilterSchema.extend({
-  category: zodGameStationTypeOptional(),
+  categoryId: idSchema('Invalid device category ID format').optional(),
   isActive: parseOptionalBoolean(),
   extraControllerEnabled: parseOptionalBoolean(),
 });
@@ -240,6 +284,10 @@ export const catalogIdParamSchema = z.object({
     id: idSchema('Invalid ID format'),
   }),
 });
+
+export type CreateDeviceCategoryInput = z.infer<typeof createDeviceCategorySchema>['body'];
+export type UpdateDeviceCategoryInput = z.infer<typeof updateDeviceCategorySchema>['body'];
+export type ListDeviceCategoryQuery = z.infer<typeof listDeviceCategorySchema>;
 
 export type CreateDeviceTypeInput = z.infer<typeof createDeviceTypeSchema>['body'];
 export type UpdateDeviceTypeInput = z.infer<typeof updateDeviceTypeSchema>['body'];

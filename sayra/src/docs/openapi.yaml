@@ -1743,6 +1743,148 @@ components:
           type: object
           additionalProperties:
             type: string
+    DeviceCategorySummary:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        slug:
+          type: string
+        icon:
+          type: string
+          nullable: true
+        isActive:
+          type: boolean
+        sortOrder:
+          type: integer
+        legacyStationType:
+          type: string
+          enum: [PC, 'PLAYSTATION 4', 'PLAYSTATION 5', XBOX, SWITCH, VR]
+          nullable: true
+
+    DeviceCategory:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        slug:
+          type: string
+        description:
+          type: string
+          nullable: true
+        icon:
+          type: string
+          nullable: true
+        isActive:
+          type: boolean
+        sortOrder:
+          type: integer
+        legacyStationType:
+          type: string
+          enum: [PC, 'PLAYSTATION 4', 'PLAYSTATION 5', XBOX, SWITCH, VR]
+          nullable: true
+        _count:
+          type: object
+          properties:
+            deviceTypes:
+              type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    DeviceCategoryDetails:
+      allOf:
+        - $ref: '#/components/schemas/DeviceCategory'
+        - type: object
+          properties:
+            deviceTypes:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  name:
+                    type: string
+                  slug:
+                    type: string
+                  description:
+                    type: string
+                    nullable: true
+                  icon:
+                    type: string
+                    nullable: true
+                  isActive:
+                    type: boolean
+                  extraControllerEnabled:
+                    type: boolean
+                  createdAt:
+                    type: string
+                    format: date-time
+                  updatedAt:
+                    type: string
+                    format: date-time
+
+    CreateDeviceCategoryInput:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          example: Racing Simulators
+        slug:
+          type: string
+          example: racing-simulators
+        description:
+          type: string
+          nullable: true
+          example: Motion rigs and racing cockpits
+        icon:
+          type: string
+          nullable: true
+          example: fa-car
+        isActive:
+          type: boolean
+          default: true
+        sortOrder:
+          type: integer
+          default: 0
+          example: 7
+        legacyStationType:
+          type: string
+          enum: [PC, 'PLAYSTATION 4', 'PLAYSTATION 5', XBOX, SWITCH, VR]
+          nullable: true
+
+    UpdateDeviceCategoryInput:
+      type: object
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+        description:
+          type: string
+          nullable: true
+        icon:
+          type: string
+          nullable: true
+        isActive:
+          type: boolean
+        sortOrder:
+          type: integer
+        legacyStationType:
+          type: string
+          enum: [PC, 'PLAYSTATION 4', 'PLAYSTATION 5', XBOX, SWITCH, VR]
+          nullable: true
+
     DeviceType:
       type: object
       properties:
@@ -1758,9 +1900,10 @@ components:
         icon:
           type: string
           nullable: true
-        category:
+        categoryId:
           type: string
-          enum: [PC, 'PLAYSTATION 4', 'PLAYSTATION 5', XBOX, SWITCH, VR]
+        category:
+          $ref: '#/components/schemas/DeviceCategorySummary'
         isActive:
           type: boolean
         extraControllerEnabled:
@@ -1777,19 +1920,23 @@ components:
       type: object
       required:
         - name
+        - categoryId
       properties:
         name:
           type: string
+          example: PlayStation 5 Pro
         slug:
           type: string
+          example: ps5-pro
         description:
           type: string
+          nullable: true
         icon:
           type: string
-        category:
+          nullable: true
+        categoryId:
           type: string
-          enum: [PC, 'PLAYSTATION 4', 'PLAYSTATION 5', XBOX, SWITCH, VR]
-          default: PC
+          example: devcat_ps5
         isActive:
           type: boolean
           default: true
@@ -1806,11 +1953,12 @@ components:
           type: string
         description:
           type: string
+          nullable: true
         icon:
           type: string
-        category:
+          nullable: true
+        categoryId:
           type: string
-          enum: [PC, 'PLAYSTATION 4', 'PLAYSTATION 5', XBOX, SWITCH, VR]
         isActive:
           type: boolean
         extraControllerEnabled:
@@ -8014,10 +8162,10 @@ paths:
           $ref: '#/components/responses/NotFoundError'
       operationId: post_gamingCenters_gamingCenterId_stations_games_from_catalog
 
-  /catalog/device-types:
+  /catalog/device-categories:
     get:
-      summary: List all active device types (public / gaming center manager)
-      description: Returns list of active dynamic device types.
+      summary: List active device categories (public / gaming center manager)
+      description: Returns list of active dynamic device categories sorted by sortOrder ascending.
       tags:
       - Catalog
       parameters:
@@ -8031,11 +8179,79 @@ paths:
         schema:
           type: integer
           default: 20
-      - name: category
+      - name: search
         in: query
         schema:
           type: string
-          enum: [PC, 'PLAYSTATION 4', 'PLAYSTATION 5', XBOX, SWITCH, VR]
+      responses:
+        '200':
+          description: List of active device categories
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeviceCategory'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+      operationId: get_catalog_device_categories
+
+  /catalog/device-categories/{id}:
+    get:
+      summary: Get device category by ID (public / gaming center manager)
+      description: Returns details of a device category and its associated device types.
+      tags:
+      - Catalog
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Device category details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/DeviceCategoryDetails'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+      operationId: get_catalog_device_categories_id
+
+  /catalog/device-types:
+    get:
+      summary: List all active device types (public / gaming center manager)
+      description: Returns list of active dynamic device types with linked category details.
+      tags:
+      - Catalog
+      parameters:
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 20
+      - name: categoryId
+        in: query
+        schema:
+          type: string
       - name: isActive
         in: query
         schema:
@@ -8262,6 +8478,208 @@ paths:
           $ref: '#/components/responses/NotFoundError'
       operationId: get_catalog_games_id
 
+  /platform-admin/device-categories:
+    post:
+      summary: Create dynamic device category (Platform Admin)
+      description: Creates a new dynamic device category in the platform catalog.
+      tags:
+      - PlatformAdmin
+      - Catalog
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDeviceCategoryInput'
+      responses:
+        '201':
+          description: Device category created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/DeviceCategory'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          description: Duplicate category name or slug
+      operationId: post_platform_admin_device_categories
+    get:
+      summary: List dynamic device categories (Platform Admin)
+      description: Returns paginated list of device categories with search, isActive filter, sortOrder sorting, and linked device type counts.
+      tags:
+      - PlatformAdmin
+      - Catalog
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 20
+      - name: search
+        in: query
+        schema:
+          type: string
+      - name: isActive
+        in: query
+        schema:
+          type: boolean
+      - name: sortBy
+        in: query
+        schema:
+          type: string
+      - name: sortOrder
+        in: query
+        schema:
+          type: string
+          enum: [asc, desc]
+      responses:
+        '200':
+          description: List of device categories
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeviceCategory'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+      operationId: get_platform_admin_device_categories
+
+  /platform-admin/device-categories/{id}:
+    get:
+      summary: Get dynamic device category details (Platform Admin)
+      description: Retrieves device category details and its associated device types.
+      tags:
+      - PlatformAdmin
+      - Catalog
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Device category details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/DeviceCategoryDetails'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+      operationId: get_platform_admin_device_categories_id
+    patch:
+      summary: Update dynamic device category (Platform Admin)
+      description: Updates device category fields such as name, slug, description, icon, sortOrder, or isActive.
+      tags:
+      - PlatformAdmin
+      - Catalog
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateDeviceCategoryInput'
+      responses:
+        '200':
+          description: Device category updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/DeviceCategory'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Duplicate category name or slug
+      operationId: patch_platform_admin_device_categories_id
+    delete:
+      summary: Delete dynamic device category (Platform Admin)
+      description: Safely deletes a device category. Returns HTTP 409 if any device types are still linked.
+      tags:
+      - PlatformAdmin
+      - Catalog
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Device category deleted
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Cannot delete category with associated device types
+      operationId: delete_platform_admin_device_categories_id
+
   /platform-admin/catalog/device-types:
     post:
       summary: Create new dynamic device type (Platform Admin)
@@ -8316,11 +8734,10 @@ paths:
         schema:
           type: integer
           default: 20
-      - name: category
+      - name: categoryId
         in: query
         schema:
           type: string
-          enum: [PC, 'PLAYSTATION 4', 'PLAYSTATION 5', XBOX, SWITCH, VR]
       - name: isActive
         in: query
         schema:
@@ -8454,11 +8871,10 @@ paths:
       security:
       - bearerAuth: []
       parameters:
-      - name: category
+      - name: categoryId
         in: query
         schema:
           type: string
-          enum: [PC, 'PLAYSTATION 4', 'PLAYSTATION 5', XBOX, SWITCH, VR]
       - name: isActive
         in: query
         schema:

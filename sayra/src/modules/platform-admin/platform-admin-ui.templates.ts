@@ -469,12 +469,7 @@ export const platformAdminDashboardTemplate = () => `<!DOCTYPE html>
         <div>
           <label style="display:block; font-size:12px; color:var(--text-muted); margin-bottom:4px;">Category</label>
           <select id="dt-category" style="padding:8px 10px; border-radius:6px; border:1px solid var(--border); background:var(--bg); color:white;">
-            <option value="PC">PC</option>
-            <option value="PLAYSTATION 4">PLAYSTATION 4</option>
-            <option value="PLAYSTATION 5">PLAYSTATION 5</option>
-            <option value="XBOX">XBOX</option>
-            <option value="SWITCH">SWITCH</option>
-            <option value="VR">VR</option>
+            <option value="">Loading categories...</option>
           </select>
         </div>
         <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; padding-bottom:8px; cursor:pointer;">
@@ -2028,7 +2023,27 @@ ${CLIENT_HTML_SANITIZE_HELPERS}
       } catch (err) { alert('Network error'); }
     }
 
+    async function loadDeviceCategoriesForSelect() {
+      var select = document.getElementById('dt-category');
+      if (!select) return;
+      try {
+        var res = await fetch('/api/v1/platform-admin/device-categories?isActive=true&limit=100', { headers: headers() });
+        var json = await res.json();
+        var items = (json.data && (json.data.items || json.data.data || json.data)) || [];
+        if (!Array.isArray(items) || items.length === 0) {
+          select.innerHTML = '<option value="">No active categories</option>';
+          return;
+        }
+        select.innerHTML = items.map(function(cat) {
+          return '<option value="' + escapeHtml(cat.id) + '">' + escapeHtml(cat.name) + '</option>';
+        }).join('');
+      } catch (e) {
+        select.innerHTML = '<option value="">Failed to load categories</option>';
+      }
+    }
+
     async function loadDeviceTypes() {
+      loadDeviceCategoriesForSelect();
       var tbody = document.getElementById('device-types-table-body');
       try {
         var res = await fetch('/api/v1/platform-admin/device-types?limit=100', { headers: headers() });
@@ -2039,10 +2054,11 @@ ${CLIENT_HTML_SANITIZE_HELPERS}
           return;
         }
         tbody.innerHTML = items.map(function(dt) {
+          var catName = (dt.category && dt.category.name) ? dt.category.name : (dt.categoryId || '-');
           return '<tr>' +
             '<td><strong>' + escapeHtml(dt.name) + '</strong></td>' +
             '<td><code>' + escapeHtml(dt.slug) + '</code></td>' +
-            '<td>' + escapeHtml(dt.category) + '</td>' +
+            '<td>' + escapeHtml(catName) + '</td>' +
             '<td><button class="btn btn-sm ' + (dt.extraControllerEnabled ? 'btn-primary' : 'btn-secondary') + '" onclick="toggleDeviceTypeField(\\'' + escapeJsArg(dt.id) + '\\', \\'extraControllerEnabled\\', ' + (!dt.extraControllerEnabled) + ')">' + (dt.extraControllerEnabled ? 'Enabled' : 'Disabled') + '</button></td>' +
             '<td><button class="btn btn-sm ' + (dt.isActive ? 'btn-primary' : 'btn-secondary') + '" onclick="toggleDeviceTypeField(\\'' + escapeJsArg(dt.id) + '\\', \\'isActive\\', ' + (!dt.isActive) + ')">' + (dt.isActive ? 'Active' : 'Inactive') + '</button></td>' +
             '<td><button class="btn btn-danger btn-sm" onclick="deleteDeviceType(\\'' + escapeJsArg(dt.id) + '\\')"><i class="fa-solid fa-trash"></i></button></td>' +
@@ -2056,10 +2072,11 @@ ${CLIENT_HTML_SANITIZE_HELPERS}
     async function createDeviceType() {
       var name = document.getElementById('dt-name').value.trim();
       var slug = document.getElementById('dt-slug').value.trim();
-      var category = document.getElementById('dt-category').value;
+      var categoryId = document.getElementById('dt-category').value;
       var extraControllerEnabled = document.getElementById('dt-extra-controller').checked;
       if (!name) { alert('Device type name is required.'); return; }
-      var payload = { name: name, category: category, extraControllerEnabled: extraControllerEnabled };
+      if (!categoryId) { alert('Device category is required.'); return; }
+      var payload = { name: name, categoryId: categoryId, extraControllerEnabled: extraControllerEnabled };
       if (slug) payload.slug = slug;
       var res = await fetch('/api/v1/platform-admin/device-types', {
         method: 'POST',

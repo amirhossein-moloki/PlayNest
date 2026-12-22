@@ -2,6 +2,8 @@ import { Router } from 'express';
 import * as CatalogController from './catalog.controller';
 import { validate } from '../../common/middleware/validate';
 import {
+  createDeviceCategorySchema,
+  updateDeviceCategorySchema,
   createDeviceTypeSchema,
   updateDeviceTypeSchema,
   createDeviceCatalogSchema,
@@ -39,6 +41,32 @@ export const platformAdminCatalogRouter = Router();
 
 // Protect all admin catalog routes with auth and requirePlatformAdmin
 platformAdminCatalogRouter.use(authMiddleware, requirePlatformAdmin, privateApiRateLimiter);
+
+// Device Categories (Dynamic Categories)
+platformAdminCatalogRouter.post(
+  '/device-categories',
+  validate(createDeviceCategorySchema),
+  asyncHandler(CatalogController.createDeviceCategory)
+);
+platformAdminCatalogRouter.get(
+  '/device-categories',
+  asyncHandler(CatalogController.getDeviceCategories)
+);
+platformAdminCatalogRouter.get(
+  '/device-categories/:id',
+  validate(catalogIdParamSchema),
+  asyncHandler(CatalogController.getDeviceCategoryById)
+);
+platformAdminCatalogRouter.patch(
+  '/device-categories/:id',
+  validate(updateDeviceCategorySchema),
+  asyncHandler(CatalogController.updateDeviceCategory)
+);
+platformAdminCatalogRouter.delete(
+  '/device-categories/:id',
+  validate(catalogIdParamSchema),
+  asyncHandler(CatalogController.deleteDeviceCategory)
+);
 
 // Device Types (Dynamic Types)
 platformAdminCatalogRouter.post(
@@ -140,6 +168,24 @@ platformAdminCatalogRouter.delete(
 // Public / Gaming Center Manager Catalog Router
 // ==========================================
 export const publicCatalogRouter = Router();
+
+// Device Categories (Public / Manager - active only, ordered by sortOrder)
+publicCatalogRouter.get(
+  '/device-categories',
+  publicApiRateLimiter,
+  (req, _res, next) => {
+    req.query.isActive = 'true';
+    next();
+  },
+  asyncHandler(CatalogController.getDeviceCategories)
+);
+
+publicCatalogRouter.get(
+  '/device-categories/:id',
+  publicApiRateLimiter,
+  validate(catalogIdParamSchema),
+  asyncHandler(CatalogController.getDeviceCategoryById)
+);
 
 // Device Types (Public / Manager)
 publicCatalogRouter.get(
