@@ -2829,6 +2829,7 @@ model PlatformAdmin {
   authenticators            PlatformAdminAuthenticator[]
   recoveryCodes             PlatformAdminRecoveryCode[]
   authChallenges            PlatformAdminChallenge[]
+  apiKeys                   ApiKey[]
   auditLogs                 AuditLog[]
   reviewedVerifications     GamingCenterVerification[]
   sayraRatedCenters         GamingCenter[]             @relation("GamingCenterSayraRatings")
@@ -4968,4 +4969,21 @@ model MafiaBooking {
   @@index([gamingCenterId, status, createdAt])
   @@index([customerAccountId, createdAt])
   @@index([customerPhone])
+}
+
+model ApiKey {
+  id              String        @id @default(cuid())
+  name            String
+  keyPrefix       String
+  keyHash         String        @unique
+  platformAdminId String
+  platformAdmin   PlatformAdmin @relation(fields: [platformAdminId], references: [id], onDelete: Cascade)
+  expiresAt       DateTime?     @db.Timestamptz
+  lastUsedAt      DateTime?     @db.Timestamptz
+  revokedAt       DateTime?     @db.Timestamptz
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([platformAdminId])
+  @@index([revokedAt])
 }

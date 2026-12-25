@@ -17,6 +17,11 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: JWT Bearer Token for authenticated user sessions
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Platform Admin API key (prefix `pn_live_`) for AI / machine-to-machine access
   responses:
     UnauthorizedError:
       description: Access token is missing or invalid
@@ -67,6 +72,48 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    ApiKeySummary:
+      type: object
+      required:
+      - id
+      - name
+      - keyPrefix
+      - platformAdminId
+      - createdAt
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        keyPrefix:
+          type: string
+        platformAdminId:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastUsedAt:
+          type: string
+          format: date-time
+          nullable: true
+        revokedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    ApiKeyCreated:
+      allOf:
+      - $ref: '#/components/schemas/ApiKeySummary'
+      - type: object
+        required:
+        - key
+        properties:
+          key:
+            type: string
+            description: Plaintext API key returned only once upon creation
     GamingCenterMapItem:
       type: object
       required:
@@ -16842,6 +16889,112 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/api-keys:
+    get:
+      summary: List Platform Admin API keys
+      description: Lists all API keys without exposing key hashes or plaintext values.
+      tags:
+      - PlatformAdmin
+      operationId: list_platform_admin_api_keys
+      security:
+      - bearerAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          description: List of API keys
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Success'
+                - type: object
+                  properties:
+                    data:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/ApiKeySummary'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+    post:
+      summary: Create a Platform Admin API key
+      description: Creates a new API key with full Platform Admin access. The raw `key` value is returned only once.
+      tags:
+      - PlatformAdmin
+      operationId: create_platform_admin_api_key
+      security:
+      - bearerAuth: []
+      - apiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                expiresAt:
+                  type: string
+                  format: date-time
+                  nullable: true
+      responses:
+        '201':
+          description: Created API key (includes raw key once)
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Success'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/ApiKeyCreated'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /platform-admin/api-keys/{id}:
+    delete:
+      summary: Revoke a Platform Admin API key
+      description: Revokes an API key by setting `revokedAt`. Idempotent if already revoked.
+      tags:
+      - PlatformAdmin
+      operationId: revoke_platform_admin_api_key
+      security:
+      - bearerAuth: []
+      - apiKeyAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Revoked API key
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Success'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/ApiKeySummary'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
   /platform-admin/settings:
     get:
       summary: Get platform global settings & infrastructure status

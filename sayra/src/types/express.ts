@@ -14,6 +14,7 @@ export interface RequestActor {
   isSuperuser?: boolean;
   mfaVerified?: boolean;
   username?: string | null;
+  apiKeyId?: string;
 }
 
 export interface CachedActorProfile {

@@ -10,6 +10,7 @@ import logger from '../../config/logger';
 import { SessionActorType, UserRole } from '@prisma/client';
 import { ADMIN_CONSTANTS } from '../../platform-admin/config/admin.constants';
 import { CachedActorProfile, RequestActor } from '../../types/express';
+import { ApiKeysService } from '../../modules/platform-admin/api-keys.service';
 
 const AUTH_CACHE_TTL_SECONDS = 60;
 
@@ -206,6 +207,16 @@ async function verifyPlatformAdminSessionRecord(
 export const authMiddleware = async (req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
   res.setHeader('Pragma', 'no-cache');
+
+  const rawApiKey = req.headers['x-api-key'];
+  if (typeof rawApiKey === 'string' && rawApiKey.trim().length > 0) {
+    const actor = await ApiKeysService.resolveActorFromApiKey(rawApiKey.trim());
+    if (!actor) {
+      return next(new AppError('Invalid or revoked API key', httpStatus.UNAUTHORIZED));
+    }
+    req.actor = actor;
+    return next();
+  }
 
   const authHeader = req.headers.authorization;
   let actorId: string | undefined;
@@ -571,6 +582,15 @@ async function resolveOptionalActorRecord(
 }
 
 export async function resolveOptionalActor(req: Request): Promise<RequestActor | null> {
+  const rawApiKey = req.headers['x-api-key'];
+  if (typeof rawApiKey === 'string' && rawApiKey.trim().length > 0) {
+    try {
+      return await ApiKeysService.resolveActorFromApiKey(rawApiKey.trim());
+    } catch {
+      return null;
+    }
+  }
+
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return null;
@@ -615,6 +635,19 @@ export async function resolveOptionalActor(req: Request): Promise<RequestActor |
 }
 
 export const optionalAuth = async (req: Request, res: Response, next: NextFunction) => {
+  const rawApiKey = req.headers['x-api-key'];
+  if (typeof rawApiKey === 'string' && rawApiKey.trim().length > 0) {
+    try {
+      const actor = await ApiKeysService.resolveActorFromApiKey(rawApiKey.trim());
+      if (actor) {
+        req.actor = actor;
+      }
+    } catch {
+      // Optional auth ignores lookup failures.
+    }
+    return next();
+  }
+
   const authHeader = req.headers.authorization;
   let actorId: string | undefined;
   let actorType: SessionActorType | undefined;

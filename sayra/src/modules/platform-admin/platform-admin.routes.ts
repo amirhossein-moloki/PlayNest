@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authMiddleware } from '../../common/middleware/auth';
 import { requirePlatformAdmin } from '../../common/middleware/requirePlatformAdmin';
 import { PlatformAdminController } from './platform-admin.controller';
+import { ApiKeysController, createApiKeySchema } from './api-keys.controller';
 import { PlatformCampaignsController } from './campaigns.controller';
 import { PlatformSettingsController } from './settings.controller';
 import { PlatformAnalyticsController } from './analytics.controller';
@@ -86,6 +87,11 @@ router.get('/analytics/dashboard', (_req, res) => {
 
 // Secure all platform admin routes
 router.use(authMiddleware, requirePlatformAdmin);
+
+// API Keys Management (for AI / machine-to-machine Platform Admin access)
+router.get('/api-keys', asyncHandler(ApiKeysController.list));
+router.post('/api-keys', validate(createApiKeySchema), asyncHandler(ApiKeysController.create));
+router.delete('/api-keys/:id', asyncHandler(ApiKeysController.revoke));
 
 // Platform Campaigns Management
 router.get('/campaigns', asyncHandler(PlatformCampaignsController.listCampaigns));
