@@ -3854,7 +3854,7 @@ model ShortLinkCampaign {
 
   ownerType        ShortLinkOwnerType @default(PLATFORM)
   gamingCenterId   String?
-  gamingCenter     GamingCenter?      @relation(fields: [gamingCenterId], references: [id], onDelete: Cascade)
+  gamingCenter     GamingCenter?      @relation(fields: [gamingCenterId], references: [id], onDelete: SetNull)
   createdByUserId  String?
   createdByUser    User?              @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
   createdByAdminId String?
@@ -3901,7 +3901,7 @@ model ShortLink {
 
   ownerType        ShortLinkOwnerType @default(PLATFORM)
   gamingCenterId   String?
-  gamingCenter     GamingCenter?      @relation(fields: [gamingCenterId], references: [id], onDelete: Cascade)
+  gamingCenter     GamingCenter?      @relation(fields: [gamingCenterId], references: [id], onDelete: SetNull)
   ownerUserId      String?
   ownerUser        User?              @relation("ShortLinkOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
   createdByUserId  String?
