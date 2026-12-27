@@ -8,6 +8,10 @@ export const LocationsController = {
     return res.ok(provinces);
   },
 
+  getMajorCities(_req: Request, res: Response) {
+    return res.ok(LocationsService.getMajorCities());
+  },
+
   getCities(req: Request, res: Response) {
     const { id } = req.params;
     const province = LocationsService.findProvinceById(id);

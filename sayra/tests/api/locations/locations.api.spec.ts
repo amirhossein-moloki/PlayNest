@@ -40,6 +40,32 @@ describe('Locations API', () => {
     }
   });
 
+  it('GET /api/v1/locations/major-cities returns the 10 major Iranian cities', async () => {
+    const res = await request(app).get('/api/v1/locations/major-cities');
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(Array.isArray(res.body.data)).toBe(true);
+    expect(res.body.data).toHaveLength(10);
+    expect(res.body.data.map((c: { id: string }) => c.id)).toEqual([
+      'city_tehran',
+      'city_mashhad',
+      'city_isfahan',
+      'city_karaj',
+      'city_shiraz',
+      'city_tabriz',
+      'city_qom',
+      'city_ahvaz',
+      'city_kermanshah',
+      'city_urmia',
+    ]);
+    for (const city of res.body.data) {
+      expect(LocationsService.findProvinceById(city.provinceId)).toBeDefined();
+      expect(typeof city.name).toBe('string');
+      expect(typeof city.slug).toBe('string');
+    }
+  });
+
   it('GET /api/v1/locations/provinces/:id/cities returns cities for a valid province', async () => {
     const res = await request(app).get('/api/v1/locations/provinces/province_tehran/cities');
 

@@ -1345,9 +1345,32 @@ for (const city of IRAN_CITIES) {
   }
 }
 
+const MAJOR_CITY_IDS = [
+  'city_tehran',
+  'city_mashhad',
+  'city_isfahan',
+  'city_karaj',
+  'city_shiraz',
+  'city_tabriz',
+  'city_qom',
+  'city_ahvaz',
+  'city_kermanshah',
+  'city_urmia',
+] as const;
+
+export const MAJOR_CITIES: City[] = MAJOR_CITY_IDS.map((id) => {
+  const city = CITY_BY_ID.get(id);
+  if (!city) throw new Error(`Missing major city in IRAN_CITIES: ${id}`);
+  return city;
+});
+
 export const LocationsService = {
   getProvinces(): Province[] {
     return IRAN_PROVINCES;
+  },
+
+  getMajorCities(): City[] {
+    return MAJOR_CITIES;
   },
 
   getCitiesByProvinceId(provinceId: string): City[] {

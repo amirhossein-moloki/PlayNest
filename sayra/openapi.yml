@@ -17304,8 +17304,8 @@ paths:
         '409':
           $ref: '#/components/responses/ConflictError'
     delete:
-      summary: Permanently delete a gaming center as Platform Admin
-      description: Hard-delete a gaming center and all its dependent records. Only Platform Admin can perform this operation.
+      summary: Permanently delete an empty gaming center as Platform Admin
+      description: Hard-delete an empty gaming center. Rejected with 409 Conflict if the center has any users, reservations, or financial records; deactivate/archive it instead so owners and accounting records are preserved. Only Platform Admin can perform this operation.
       tags:
       - PlatformAdmin
       operationId: delete_platform_admin_gaming_centers_id
@@ -17342,6 +17342,8 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
   /platform-admin/gaming-centers/{id}/status:
     patch:
       summary: Update gaming center active or subscription status
@@ -22895,6 +22897,37 @@ paths:
                       type: object
                       properties:
                         id:
+                          type: string
+                        name:
+                          type: string
+                        slug:
+                          type: string
+  /locations/major-cities:
+    get:
+      summary: List the 10 major Iranian cities
+      description: Returns the curated list of 10 major Iranian metropolises for compact city selectors.
+      tags:
+      - Public
+      operationId: get_locations_major_cities
+      security: []
+      responses:
+        '200':
+          description: List of 10 major cities
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        provinceId:
                           type: string
                         name:
                           type: string

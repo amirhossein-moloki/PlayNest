@@ -22747,6 +22747,37 @@ paths:
                           type: string
                         slug:
                           type: string
+  /locations/major-cities:
+    get:
+      summary: List the 10 major Iranian cities
+      description: Returns the curated list of 10 major Iranian metropolises for compact city selectors.
+      tags:
+      - Public
+      operationId: get_locations_major_cities
+      security: []
+      responses:
+        '200':
+          description: List of 10 major cities
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        provinceId:
+                          type: string
+                        name:
+                          type: string
+                        slug:
+                          type: string
   /locations/provinces/{id}/cities:
     get:
       summary: List cities belonging to a province
