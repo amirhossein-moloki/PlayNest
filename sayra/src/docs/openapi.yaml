@@ -7132,6 +7132,44 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
+  /gamingCenters/{gamingCenterId}/verification/license:
+    get:
+      summary: دریافت تصویر پروانه کسب گیم‌نت
+      description: "نمایش فایل تصویر پروانه کسب آخرین درخواست احراز هویت گیم‌نت با هدرهای `Cache-Control: private, no-store` و `X-Content-Type-Options: nosniff`. فقط برای مدیر یا ادمین همان گیم‌نت."
+      tags:
+      - GamingCenterVerification
+      operationId: get_gamingCenters_gamingCenterId_verification_license
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: gamingCenterId
+        in: path
+        required: true
+        description: شناسه گیم‌نت
+        schema:
+          type: string
+      responses:
+        '200':
+          description: فایل تصویر پروانه کسب
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
   /gamingCenters/{gamingCenterId}/advertisements:
     get:
       operationId: listCenterAdvertisements
@@ -17296,6 +17334,44 @@ paths:
                     example: true
                   data:
                     $ref: '#/components/schemas/GamingCenterVerification'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /platform-admin/verifications/{id}/license:
+    get:
+      summary: دریافت تصویر پروانه کسب یک درخواست احراز هویت توسط پلتفرم ادمین
+      description: "نمایش فایل تصویر پروانه کسب مربوط به درخواست احراز هویت با هدرهای `Cache-Control: private, no-store` و `X-Content-Type-Options: nosniff`. برای گیم‌نت‌های دارای وضعیت NOT_SUBMITTED می‌توان شناسه `unsubmitted_<gamingCenterId>` را ارسال کرد."
+      tags:
+      - PlatformAdminVerifications
+      operationId: get_platform_admin_verifications_id_license
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: شناسه درخواست احراز هویت (یا `unsubmitted_<gamingCenterId>`)
+        schema:
+          type: string
+      responses:
+        '200':
+          description: فایل تصویر پروانه کسب
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '403':

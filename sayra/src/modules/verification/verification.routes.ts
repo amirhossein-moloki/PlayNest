@@ -62,3 +62,4 @@ gamingCenterVerificationRouter.use(authMiddleware, tenantGuard, requireRole([Use
 
 gamingCenterVerificationRouter.post('/', uploadLicenseMiddleware, asyncHandler(VerificationController.submitVerification));
 gamingCenterVerificationRouter.get('/', asyncHandler(VerificationController.getVerificationStatus));
+gamingCenterVerificationRouter.get('/license', asyncHandler(VerificationController.getVerificationLicense));

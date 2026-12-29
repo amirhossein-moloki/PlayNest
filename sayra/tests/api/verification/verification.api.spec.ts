@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import request from 'supertest';
 import sharp from 'sharp';
 import app from '../../../src/app';
@@ -627,6 +629,79 @@ describe('KYC Verification Flow API', () => {
 
       expect(res.status).toBe(404);
       expect(res.body.success).toBe(false);
+    });
+  });
+
+  describe('Verification License File Streaming', () => {
+    const centerDir = path.resolve('storage', 'gamingCenters', 'center_kyc_1');
+    const licenseFile = path.join(centerDir, 'verification', 'license-test.png');
+    const localLicenseUrl = 'https://api.sayra-booking.ir/media/gamingCenters/center_kyc_1/verification/license-test.png';
+
+    beforeAll(async () => {
+      const pngBuffer = await sharp({
+        create: { width: 10, height: 10, channels: 4, background: { r: 10, g: 120, b: 240, alpha: 1 } },
+      }).png().toBuffer();
+      await fs.mkdir(path.dirname(licenseFile), { recursive: true });
+      await fs.writeFile(licenseFile, pngBuffer);
+    });
+
+    afterAll(async () => {
+      await fs.rm(centerDir, { recursive: true, force: true });
+    });
+
+    it('GET /api/v1/gamingCenters/:gamingCenterId/verification/license streams the file with private headers', async () => {
+      (prisma.user.findUnique as jest.Mock).mockResolvedValue(managerUser);
+      (prisma.gamingCenter.findUnique as jest.Mock).mockResolvedValue({
+        id: 'center_kyc_1',
+        name: 'گیم نت شتاب',
+        verificationStatus: 'PENDING',
+        verifiedAt: null,
+        rejectionReason: null,
+      });
+      (prisma.gamingCenterVerification.findFirst as jest.Mock).mockResolvedValue({
+        ...mockVerificationRecord,
+        businessLicenseUrl: localLicenseUrl,
+      });
+
+      const res = await request(app)
+        .get('/api/v1/gamingCenters/center_kyc_1/verification/license')
+        .set('Authorization', `Bearer ${managerToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toMatch(/^image\/png/);
+      expect(res.headers['cache-control']).toBe('private, no-store');
+      expect(res.headers['x-content-type-options']).toBe('nosniff');
+      expect(res.body.length).toBeGreaterThan(0);
+    });
+
+    it('GET /api/v1/platform-admin/verifications/:id/license streams the file for platform admin', async () => {
+      (prisma.platformAdmin.findUnique as jest.Mock).mockResolvedValue(platformAdmin);
+      (prisma.gamingCenterVerification.findUnique as jest.Mock).mockResolvedValue({
+        ...mockVerificationRecord,
+        businessLicenseUrl: localLicenseUrl,
+      });
+
+      const res = await request(app)
+        .get('/api/v1/platform-admin/verifications/verif_100/license')
+        .set('Authorization', `Bearer ${platformAdminToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toMatch(/^image\/png/);
+      expect(res.headers['cache-control']).toBe('private, no-store');
+    });
+
+    it('returns 404 when businessLicenseUrl escapes verification directory', async () => {
+      (prisma.platformAdmin.findUnique as jest.Mock).mockResolvedValue(platformAdmin);
+      (prisma.gamingCenterVerification.findUnique as jest.Mock).mockResolvedValue({
+        ...mockVerificationRecord,
+        businessLicenseUrl: 'https://api.sayra-booking.ir/media/gamingCenters/center_kyc_1/verification/../../other/secret.png',
+      });
+
+      const res = await request(app)
+        .get('/api/v1/platform-admin/verifications/verif_100/license')
+        .set('Authorization', `Bearer ${platformAdminToken}`);
+
+      expect(res.status).toBe(404);
     });
   });
 });

@@ -1,3 +1,5 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { Response, NextFunction } from 'express';
 import { AppRequest } from '../../types/express';
 import { VerificationStation } from './verification.station';
@@ -9,12 +11,87 @@ import {
 } from './verification.validators';
 import { GamingCenterVerificationStatus } from '@prisma/client';
 import { getStorageAdapter } from '../media/storage';
+import { env } from '../../config/env';
 import {
   KYC_RASTER_FORMATS,
   validateAndReencodeRasterImage,
 } from '../../common/utils/image-validation';
 import AppError from '../../common/errors/AppError';
 import httpStatus from 'http-status';
+
+const LICENSE_MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+};
+
+function resolveLocalLicensePath(gamingCenterId: string, licenseUrl: string | null | undefined): string | null {
+  if (!licenseUrl || licenseUrl.includes('\0')) {
+    return null;
+  }
+
+  let pathname = licenseUrl.trim();
+  if (/^https?:\/\//i.test(pathname)) {
+    try {
+      pathname = new URL(pathname).pathname;
+    } catch {
+      return null;
+    }
+  }
+
+  const publicPath = env.MEDIA_LOCAL_PUBLIC_PATH.replace(/\/$/, '');
+  const prefix = `${publicPath}/`;
+  if (!pathname.startsWith(prefix)) {
+    return null;
+  }
+
+  let storageKey: string;
+  try {
+    storageKey = decodeURIComponent(pathname.slice(prefix.length));
+  } catch {
+    return null;
+  }
+  const expectedPrefix = `gamingCenters/${gamingCenterId}/verification/`;
+  if (!storageKey.startsWith(expectedPrefix)) {
+    return null;
+  }
+
+  const rootDir = path.resolve(env.MEDIA_LOCAL_ROOT);
+  const resolved = path.resolve(rootDir, storageKey);
+  if (!resolved.startsWith(`${rootDir}${path.sep}`)) {
+    return null;
+  }
+
+  return resolved;
+}
+
+async function sendLicenseFile(
+  res: Response,
+  gamingCenterId: string,
+  licenseUrl: string | null | undefined
+) {
+  const filePath = resolveLocalLicensePath(gamingCenterId, licenseUrl);
+  if (!filePath) {
+    throw new AppError('Business license file not found', httpStatus.NOT_FOUND);
+  }
+
+  try {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile()) {
+      throw new AppError('Business license file not found', httpStatus.NOT_FOUND);
+    }
+  } catch (err: any) {
+    if (err instanceof AppError) throw err;
+    throw new AppError('Business license file not found', httpStatus.NOT_FOUND);
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  res.setHeader('Content-Type', LICENSE_MIME_BY_EXT[ext] || 'application/octet-stream');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.sendFile(filePath, { dotfiles: 'deny' });
+}
 
 export const VerificationController = {
   // Center Manager: Submit KYC documents
@@ -80,6 +157,20 @@ export const VerificationController = {
     }
   },
 
+  // Center Manager: Stream latest business license image
+  async getVerificationLicense(req: AppRequest, res: Response, next: NextFunction) {
+    try {
+      const gamingCenterId = req.params.gamingCenterId || (req.actor as any)?.gamingCenterId;
+      if (!gamingCenterId) {
+        throw new AppError('Gaming center ID is required', httpStatus.BAD_REQUEST);
+      }
+      const result = await VerificationStation.getVerificationStatus(gamingCenterId);
+      await sendLicenseFile(res, gamingCenterId, result.latestVerification?.businessLicenseUrl);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   // Platform Admin: List verification submissions
   async listVerifications(req: AppRequest, res: Response, next: NextFunction) {
     try {
@@ -108,6 +199,17 @@ export const VerificationController = {
       const { id } = req.params;
       const result = await VerificationStation.getVerificationDetails(id);
       return res.ok(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // Platform Admin: Stream business license image for a verification request
+  async getVerificationLicenseById(req: AppRequest, res: Response, next: NextFunction) {
+    try {
+      const { id } = req.params;
+      const result = await VerificationStation.getVerificationDetails(id);
+      await sendLicenseFile(res, result.gamingCenterId, result.businessLicenseUrl);
     } catch (err) {
       next(err);
     }

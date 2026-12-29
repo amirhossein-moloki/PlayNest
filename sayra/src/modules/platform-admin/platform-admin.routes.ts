@@ -141,6 +141,7 @@ router.post('/media/upload', mediaUpload.single('file'), asyncHandler(PlatformMe
 // KYC Verification Management
 router.get('/verifications', asyncHandler(VerificationController.listVerifications));
 router.get('/verifications/:id', asyncHandler(VerificationController.getVerificationDetails));
+router.get('/verifications/:id/license', asyncHandler(VerificationController.getVerificationLicenseById));
 router.post('/verifications/:id/approve', asyncHandler(VerificationController.approveVerification));
 router.post('/verifications/:id/reject', asyncHandler(VerificationController.rejectVerification));
 
