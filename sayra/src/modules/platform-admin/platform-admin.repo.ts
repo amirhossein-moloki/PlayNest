@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { GamingCenterVerificationStatus, Prisma } from '@prisma/client';
+import httpStatus from 'http-status';
+import AppError from '../../common/errors/AppError';
 import { prisma } from '../../config/prisma';
 import { buildPersianArabicSearchVariants } from '../../common/utils/searchText';
 import { getPhoneSearchVariants } from '../../common/utils/phone';
@@ -167,6 +169,52 @@ export const PlatformAdminRepo = {
             : [];
         const userIds = centerUsers.map((u) => u.id);
 
+        // Guard: never permanently delete a center that has users, reservations, or financial history.
+        // Use deactivation/soft-delete (isActive: false) instead so owners and accounting stay intact.
+        const countWhere = { where: { gamingCenterId: id } };
+        const [
+          paymentCount,
+          ledgerCount,
+          refundCount,
+          earningCount,
+          walletTxCount,
+          withdrawalCount,
+          reconciliationCount,
+          reservationCount,
+        ] = await Promise.all([
+          typeof tx.payment?.count === 'function' ? tx.payment.count(countWhere) : 0,
+          typeof tx.ledgerEntry?.count === 'function' ? tx.ledgerEntry.count(countWhere) : 0,
+          typeof tx.refund?.count === 'function' ? tx.refund.count(countWhere) : 0,
+          typeof tx.earning?.count === 'function' ? tx.earning.count(countWhere) : 0,
+          typeof tx.gamingCenterWalletTransaction?.count === 'function'
+            ? tx.gamingCenterWalletTransaction.count(countWhere)
+            : 0,
+          typeof tx.gamingCenterWithdrawalRequest?.count === 'function'
+            ? tx.gamingCenterWithdrawalRequest.count(countWhere)
+            : 0,
+          typeof tx.reconciliationRecord?.count === 'function'
+            ? tx.reconciliationRecord.count(countWhere)
+            : 0,
+          typeof tx.reservation?.count === 'function' ? tx.reservation.count(countWhere) : 0,
+        ]);
+
+        if (
+          userIds.length > 0 ||
+          paymentCount > 0 ||
+          ledgerCount > 0 ||
+          refundCount > 0 ||
+          earningCount > 0 ||
+          walletTxCount > 0 ||
+          withdrawalCount > 0 ||
+          reconciliationCount > 0 ||
+          reservationCount > 0
+        ) {
+          throw new AppError(
+            'Cannot permanently delete a gaming center that has users, reservations, or financial records. Deactivate it instead.',
+            httpStatus.CONFLICT
+          );
+        }
+
         let revokedIds: string[] = [];
         if (
           userIds.length > 0 &&
@@ -222,30 +270,9 @@ export const PlatformAdminRepo = {
           });
         }
 
-        // Step B: Financial records (children before parents)
-        if (typeof tx.reconciliationRecord?.deleteMany === 'function') {
-          await tx.reconciliationRecord.deleteMany({ where: { gamingCenterId: id } });
-        }
-        if (typeof tx.ledgerEntry?.deleteMany === 'function') {
-          await tx.ledgerEntry.deleteMany({ where: { gamingCenterId: id } });
-        }
-        if (typeof tx.refund?.deleteMany === 'function') {
-          await tx.refund.deleteMany({ where: { gamingCenterId: id } });
-        }
-        if (typeof tx.payment?.deleteMany === 'function') {
-          await tx.payment.deleteMany({ where: { gamingCenterId: id } });
-        }
-        if (typeof tx.gamingCenterWalletTransaction?.deleteMany === 'function') {
-          await tx.gamingCenterWalletTransaction.deleteMany({ where: { gamingCenterId: id } });
-        }
-        if (typeof tx.gamingCenterWithdrawalRequest?.deleteMany === 'function') {
-          await tx.gamingCenterWithdrawalRequest.deleteMany({ where: { gamingCenterId: id } });
-        }
-        if (typeof tx.earning?.deleteMany === 'function') {
-          await tx.earning.deleteMany({ where: { gamingCenterId: id } });
-        }
+        // Step B: Financial records are protected by the guard above and never hard-deleted here.
 
-        // Step C: Bookings, ratings, tournaments, stations
+        // Step C: Bookings (non-reservation), ratings, tournaments, stations
         if (typeof tx.rating?.deleteMany === 'function') {
           await tx.rating.deleteMany({ where: { gamingCenterId: id } });
         }
@@ -258,9 +285,6 @@ export const PlatformAdminRepo = {
           await tx.bookingHoldItem.deleteMany({
             where: { bookingHold: { gamingCenterId: id } },
           });
-        }
-        if (typeof tx.reservation?.deleteMany === 'function') {
-          await tx.reservation.deleteMany({ where: { gamingCenterId: id } });
         }
         if (typeof tx.groupBooking?.deleteMany === 'function') {
           await tx.groupBooking.deleteMany({ where: { gamingCenterId: id } });
@@ -445,11 +469,8 @@ export const PlatformAdminRepo = {
             data: { managerId: null },
           });
         }
-        if (typeof tx.user?.deleteMany === 'function') {
-          await tx.user.deleteMany({ where: { gamingCenterId: id } });
-        }
 
-        // Step H: Hard delete the gaming center
+        // Step H: Hard delete the gaming center (only reachable when no users, reservations, or financial records exist)
         const deleted = await tx.gamingCenter.delete({ where: { id } });
         return {
           deletedCenter: deleted,

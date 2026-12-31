@@ -817,127 +817,40 @@ describe('PlatformAdminStation.hardDeleteGamingCenter (Prisma DMMF & FK Engine)'
     mockEngine.resetStore();
   });
 
-  it('hard-deletes a fully populated GamingCenter across all 112 schema models without FK violations while isolating other tenants and preserving customer/audit/global records', async () => {
+  it('refuses with 409 Conflict to hard-delete a GamingCenter that has users, reservations, or financial records, preserving all of them intact', async () => {
     seedFullCenter('gc_target', 'tabriz-arena', 'تبریز', '1');
     seedFullCenter('gc_other', 'tehran-arena', 'تهران', '2');
 
-    // Global records (gamingCenterId = null) that still reference gc_target's users
-    mockEngine.seed('Ticket', {
-      id: 'tkt_global_1',
-      gamingCenterId: null,
-      userId: 'usr_mgr_1',
-      assignedToUserId: 'usr_staff_1',
-    });
-    mockEngine.seed('DiscountCampaign', {
-      id: 'camp_global_1',
-      gamingCenterId: null,
-      createdByUserId: 'usr_mgr_1',
+    await expect(
+      PlatformAdminStation.hardDeleteGamingCenter(
+        'gc_target',
+        { id: 'pa_super_1' },
+        { ip: '127.0.0.1', userAgent: 'jest-dmmf' }
+      )
+    ).rejects.toMatchObject({
+      statusCode: 409,
     });
 
-    const result = await PlatformAdminStation.hardDeleteGamingCenter(
-      'gc_target',
-      { id: 'pa_super_1' },
-      { ip: '127.0.0.1', userAgent: 'jest-dmmf' }
+    // Target center, its owners/staff, reservations, and financial records are all preserved
+    expect(mockEngine.getRows('GamingCenter').map((r) => r.id)).toEqual(
+      expect.arrayContaining(['gc_target', 'gc_other'])
     );
-
-    expect(result).toEqual({
-      message: 'Gaming center permanently deleted.',
-      deleted: true,
-      id: 'gc_target',
-    });
-
-    // 1. Target center and all its dependent operational/CMS/station/user/analytics rows are deleted
-    expect(mockEngine.getRows('GamingCenter').map((r) => r.id)).toEqual(['gc_other']);
-    expect(mockEngine.getRows('User').every((r) => r.gamingCenterId === 'gc_other')).toBe(true);
-    expect(mockEngine.getRows('GameStation').every((r) => r.gamingCenterId === 'gc_other')).toBe(true);
-    expect(mockEngine.getRows('Reservation').every((r) => r.gamingCenterId === 'gc_other')).toBe(true);
-    expect(mockEngine.getRows('GamingSession').map((r) => r.id)).toEqual(['gsess_2']);
-    expect(mockEngine.getRows('Payment').every((r) => r.gamingCenterId === 'gc_other')).toBe(true);
-    expect(mockEngine.getRows('Refund').every((r) => r.gamingCenterId === 'gc_other')).toBe(true);
-    expect(mockEngine.getRows('LedgerEntry').every((r) => r.gamingCenterId === 'gc_other')).toBe(true);
-    expect(mockEngine.getRows('ReconciliationRecord').every((r) => r.gamingCenterId === 'gc_other')).toBe(true);
-    expect(mockEngine.getRows('Earning').every((r) => r.gamingCenterId === 'gc_other')).toBe(true);
-    expect(mockEngine.getRows('GamingCenterAnalytics').map((r) => r.gamingCenterId)).toEqual(['gc_other']);
-    expect(mockEngine.getRows('StaffAnalytics').map((r) => r.gamingCenterId)).toEqual(['gc_other']);
-    expect(mockEngine.getRows('StationAnalytics').map((r) => r.gamingCenterId)).toEqual(['gc_other']);
-    expect(mockEngine.getRows('NotificationLog').map((r) => r.gamingCenterId)).toEqual(['gc_other']);
-    expect(mockEngine.getRows('AnalyticsCustomer').map((r) => r.gamingCenterId)).toEqual(['gc_other']);
-    expect(mockEngine.getRows('AnalyticsStation').map((r) => r.gamingCenterId)).toEqual(['gc_other']);
-    expect(mockEngine.getRows('AnalyticsReservation').map((r) => r.gamingCenterId)).toEqual(['gc_other']);
-    expect(mockEngine.getRows('AnalyticsGamingSession').map((r) => r.gamingCenterId)).toEqual(['gc_other']);
-    expect(mockEngine.getRows('AnalyticsPayment').map((r) => r.gamingCenterId)).toEqual(['gc_other']);
-    expect(mockEngine.getRows('AnalyticsLedgerEntry').map((r) => r.gamingCenterId)).toEqual(['gc_other']);
-    expect(mockEngine.getRows('AnalyticsRefund').map((r) => r.gamingCenterId)).toEqual(['gc_other']);
-
-    // 2. Customer WalletTransaction ledger is preserved and detached cleanly
-    const wt1 = mockEngine.getRows('WalletTransaction').find((r) => r.id === 'wt_1');
-    expect(wt1).toBeDefined();
-    expect(wt1!.reservationId).toBeNull();
-    expect(wt1!.paymentId).toBeNull();
-    expect(wt1!.amount).toBe(-50000);
-    const wt2 = mockEngine.getRows('WalletTransaction').find((r) => r.id === 'wt_2');
-    expect(wt2!.reservationId).toBe('res_2');
-    expect(wt2!.paymentId).toBe('pay_2');
-
-    // 3. AuditLogs preserved & new hard-delete AuditLog created with gamingCenterId: null
-    const oldAudit = mockEngine.getRows('AuditLog').find((r) => r.id === 'al_1');
-    expect(oldAudit).toBeDefined();
-    expect(oldAudit!.gamingCenterId).toBeNull();
-    expect(oldAudit!.userId).toBeNull();
-    const deleteAudit = mockEngine
-      .getRows('AuditLog')
-      .find((r) => r.action === 'PLATFORM_ADMIN_GAMING_CENTER_HARD_DELETE');
-    expect(deleteAudit).toBeDefined();
-    expect(deleteAudit!.gamingCenterId).toBeNull();
-    expect(deleteAudit!.platformAdminId).toBe('pa_super_1');
-    expect(deleteAudit!.entityId).toBe('gc_target');
-
-    // 4. Global Ticket, global DiscountCampaign, and GameCenterOnboarding preserved & detached
-    const globalTicket = mockEngine.getRows('Ticket').find((r) => r.id === 'tkt_global_1');
-    expect(globalTicket).toBeDefined();
-    expect(globalTicket!.userId).toBeNull();
-    expect(globalTicket!.assignedToUserId).toBeNull();
-
-    const globalCampaign = mockEngine
-      .getRows('DiscountCampaign')
-      .find((r) => r.id === 'camp_global_1');
-    expect(globalCampaign).toBeDefined();
-    expect(globalCampaign!.createdByUserId).toBeNull();
-
-    const onb1 = mockEngine.getRows('GameCenterOnboarding').find((r) => r.id === 'onb_1');
-    expect(onb1).toBeDefined();
-    expect(onb1!.gamingCenterId).toBeNull();
-
-    // 5. Other tenant gc_other is completely untouched
-    expect(mockEngine.getRows('Address').find((r) => r.id === 'addr_2')).toBeDefined();
-    expect(mockEngine.getRows('AuditLog').find((r) => r.id === 'al_2')!.gamingCenterId).toBe(
-      'gc_other'
+    expect(mockEngine.getRows('User').some((r) => r.gamingCenterId === 'gc_target')).toBe(true);
+    expect(mockEngine.getRows('Reservation').some((r) => r.gamingCenterId === 'gc_target')).toBe(
+      true
     );
-
-    // 6. Sessions revoked in DB & Redis caches invalidated for deleted center & users
-    expect(mockEngine.getRows('Session').find((r) => r.id === 'sess_mgr_1')!.revokedAt).toBeInstanceOf(
-      Date
+    expect(mockEngine.getRows('Payment').some((r) => r.gamingCenterId === 'gc_target')).toBe(true);
+    expect(mockEngine.getRows('Refund').some((r) => r.gamingCenterId === 'gc_target')).toBe(true);
+    expect(mockEngine.getRows('LedgerEntry').some((r) => r.gamingCenterId === 'gc_target')).toBe(
+      true
     );
-    expect(mockEngine.getRows('Session').find((r) => r.id === 'sess_staff_1')!.revokedAt).toBeInstanceOf(
-      Date
-    );
-    expect(mockEngine.getRows('Session').find((r) => r.id === 'sess_mgr_2')!.revokedAt).toBeNull();
-    expect(markSessionsRevokedInCache).toHaveBeenCalledWith(
-      expect.arrayContaining(['sess_mgr_1', 'sess_staff_1'])
-    );
-    expect(invalidateActorCache).toHaveBeenCalledWith('usr_mgr_1', 'USER');
-    expect(invalidateActorCache).toHaveBeenCalledWith('usr_staff_1', 'USER');
-
-    // 7. Public/Blog caches & outbox change event include city for SEO/ISR invalidation
-    expect(invalidateTenantCache).toHaveBeenCalledWith('gc_target', 'tabriz-arena');
-    expect(invalidateAllPublicDiscoveryCaches).toHaveBeenCalledTimes(1);
-    expect(recordGamingCenterChangeEvent).toHaveBeenCalledWith({
-      gamingCenterId: 'gc_target',
-      gamingCenterSlug: 'tabriz-arena',
-      city: 'تبریز',
-      eventType: 'GAMING_CENTER_STATUS_CHANGED',
-      changedFields: ['isActive', 'deleted'],
-    });
+    expect(
+      mockEngine.getRows('ReconciliationRecord').some((r) => r.gamingCenterId === 'gc_target')
+    ).toBe(true);
+    expect(mockEngine.getRows('Earning').some((r) => r.gamingCenterId === 'gc_target')).toBe(true);
+    expect(markSessionsRevokedInCache).not.toHaveBeenCalled();
+    expect(invalidateActorCache).not.toHaveBeenCalled();
+    expect(invalidateTenantCache).not.toHaveBeenCalled();
   });
 
   it('hard-deletes an empty GamingCenter cleanly with city: null and without calling user/session cache invalidation', async () => {
@@ -985,19 +898,14 @@ describe('PlatformAdminStation.hardDeleteGamingCenter (Prisma DMMF & FK Engine)'
       id: 'gc_fail',
       name: 'Fail Center',
       slug: 'fail-center',
-      isActive: true,
-      managerId: 'usr_fail_mgr',
+      isActive: false,
+      managerId: null,
     });
-    mockEngine.seed('User', {
-      id: 'usr_fail_mgr',
+    mockEngine.seed('Address', {
+      id: 'addr_fail_1',
       gamingCenterId: 'gc_fail',
-      role: 'MANAGER',
-    });
-    mockEngine.seed('Session', {
-      id: 'sess_fail_1',
-      actorId: 'usr_fail_mgr',
-      actorType: 'USER',
-      revokedAt: null,
+      city: 'تهران',
+      isPrimary: true,
     });
 
     (mockEngine.prismaMock.gamingCenter.delete as jest.Mock).mockRejectedValueOnce(
@@ -1010,8 +918,7 @@ describe('PlatformAdminStation.hardDeleteGamingCenter (Prisma DMMF & FK Engine)'
 
     // Rolled back in store
     expect(mockEngine.getRows('GamingCenter')).toHaveLength(1);
-    expect(mockEngine.getRows('User')).toHaveLength(1);
-    expect(mockEngine.getRows('Session')[0].revokedAt).toBeNull();
+    expect(mockEngine.getRows('Address')).toHaveLength(1);
 
     // No side effects fired
     expect(markSessionsRevokedInCache).not.toHaveBeenCalled();
